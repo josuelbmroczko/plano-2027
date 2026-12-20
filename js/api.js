@@ -1,0 +1,279 @@
+// Fala com a planilha (Apps Script) ou com o modo demonstração.
+import { CONFIG, PLANO, MESES, DESAFIOS, ITENS, START, FDS, ajusteFds } from './data.js';
+import { ymd, parse, addDays, daysInMonth } from './util.js';
+
+const K = { cfg: 'p27_cfg', cache: 'p27_cache', outbox: 'p27_outbox', demo: 'p27_demo' };
+
+export class ApiError extends Error {
+  constructor(msg, code) {
+    super(msg);
+    this.code = code;
+  }
+}
+
+export function getCfg() {
+  try { return JSON.parse(localStorage.getItem(K.cfg)) || {}; } catch { return {}; }
+}
+export function setCfg(c) {
+  localStorage.setItem(K.cfg, JSON.stringify(c));
+}
+export function isDemo() {
+  const c = getCfg();
+  return !c.url || !c.token;
+}
+
+export function hoje() {
+  return isDemo() ? '2027-02-10' : ymd();
+}
+
+/* ---------- Cache local (para abrir rápido e funcionar sem internet) ---------- */
+
+export function getCache() {
+  try { return JSON.parse(localStorage.getItem(K.cache)); } catch { return null; }
+}
+export function setCache(d) {
+  try { localStorage.setItem(K.cache, JSON.stringify(d)); } catch { /* sem espaço: segue sem cache */ }
+}
+export function clearCache() {
+  localStorage.removeItem(K.cache);
+}
+
+/* ---------- Fila de envios feitos sem internet ---------- */
+
+const ENFILERAVEIS = ['saveDay', 'addPrice', 'setChallenge', 'setMonthChallenge', 'saveMeasures', 'setBudget'];
+
+export function outbox() {
+  try { return JSON.parse(localStorage.getItem(K.outbox)) || []; } catch { return []; }
+}
+function setOutbox(list) {
+  localStorage.setItem(K.outbox, JSON.stringify(list));
+}
+
+export async function flushOutbox() {
+  const fila = outbox();
+  if (!fila.length || isDemo()) return 0;
+  let enviados = 0;
+  while (fila.length) {
+    const job = fila[0];
+    try {
+      await remote(job.action, job.payload);
+    } catch (e) {
+      if (e.code === 'REDE') break;
+      job.erro = e.message; // erro da planilha: descarta para não travar a fila
+    }
+    fila.shift();
+    enviados++;
+    setOutbox(fila);
+  }
+  return enviados;
+}
+
+/* ---------- Chamada principal ---------- */
+
+export async function call(action, payload = {}) {
+  if (isDemo()) return demo(action, payload);
+  try {
+    return await remote(action, payload);
+  } catch (e) {
+    if (e.code === 'REDE' && ENFILERAVEIS.includes(action)) {
+      const fila = outbox();
+      fila.push({ action, payload, em: new Date().toISOString() });
+      setOutbox(fila);
+      return { naFila: true };
+    }
+    throw e;
+  }
+}
+
+async function remote(action, payload) {
+  const c = getCfg();
+  let res;
+  try {
+    res = await fetch(c.url, {
+      method: 'POST',
+      body: JSON.stringify({ token: c.token, action, payload }),
+      redirect: 'follow',
+    });
+  } catch {
+    throw new ApiError('Sem conexão com a planilha.', 'REDE');
+  }
+  if (!res.ok) throw new ApiError(`A planilha respondeu com erro ${res.status}.`, 'HTTP');
+  let j;
+  try {
+    j = await res.json();
+  } catch {
+    throw new ApiError('A resposta da planilha não veio em JSON. Confira se a URL termina em /exec e se a implantação está para "Qualquer pessoa".', 'URL');
+  }
+  if (!j.ok) throw new ApiError(j.error || 'Erro desconhecido na planilha.', j.code || 'API');
+  return j.data;
+}
+
+export async function testarConexao(url, token) {
+  const antigo = getCfg();
+  setCfg({ ...antigo, url, token });
+  try {
+    return await remote('ping', {});
+  } finally {
+    setCfg(antigo);
+  }
+}
+
+/* ---------- Modo demonstração: simula a planilha no próprio celular ---------- */
+
+function demoState() {
+  try {
+    const s = JSON.parse(localStorage.getItem(K.demo));
+    if (s) return s;
+  } catch { /* recria */ }
+  const s = seedDemo();
+  saveDemo(s);
+  return s;
+}
+function saveDemo(s) {
+  try { localStorage.setItem(K.demo, JSON.stringify(s)); } catch { /* fotos grandes demais: ignora */ }
+}
+export function resetDemo() {
+  localStorage.removeItem(K.demo);
+}
+
+function seedDemo() {
+  const plano = PLANO.map((p, i) => ({
+    mes: i + 1, fase: p[0], pesoInicio: i === 0 ? CONFIG.pesoInicial : PLANO[i - 1][1], meta: p[1], kcal: p[2],
+    proteina: p[3], passos: p[4], musculacao: p[5], foco: p[6], desafio: p[7], pesoReal: null, desafioFeito: false,
+  }));
+  const diario = [];
+  for (let i = 0; i < 365; i++) {
+    const data = addDays(START, i);
+    const m = parse(data).getMonth();
+    const dia = parse(data).getDate();
+    const p = plano[m];
+    diario.push({
+      data, peso: null, media: null,
+      metaPeso: Math.round((p.pesoInicio + (p.meta - p.pesoInicio) * dia / daysInMonth(data)) * 10) / 10,
+      kcal: null, metaKcal: (m === 6 && dia <= 14 ? CONFIG.kcalPausa : p.kcal) + ajusteFds(data), doses: null,
+      proteina: null, passos: null, metaPassos: p.passos, treino: '', agua: null, sono: null, plano: false, obs: '',
+    });
+  }
+  // 40 dias de exemplo (01/01 a 09/02) com um pouco de variação
+  let peso = 118.4;
+  for (let i = 0; i < 40; i++) {
+    const d = diario[i];
+    peso -= 0.14 + Math.sin(i * 1.7) * 0.25;
+    d.peso = Math.round(peso * 10) / 10;
+    d.kcal = 1900 + Math.round(Math.sin(i * 2.3) * 250);
+    d.proteina = 115 + Math.round(Math.cos(i) * 25);
+    d.passos = 4500 + Math.round(Math.sin(i * 0.9) * 2000 + i * 60);
+    d.agua = 2 + Math.round(Math.sin(i) * 5) / 10;
+    d.sono = 6.5 + Math.round(Math.cos(i * 1.3) * 10) / 10;
+    d.treino = i % 3 === 0 ? 'Caminhada' : '';
+    const w = parse(d.data).getDay();
+    if (w === 5 || w === 6) { d.doses = [3, 5, 4, 2, 6, 3][i % 6]; d.kcal += d.doses * 130; }
+    d.plano = d.kcal <= d.metaKcal;
+  }
+  recalcMedias(diario);
+
+  const desafios = DESAFIOS.map((texto, i) => ({
+    row: i + 2, mes: MESES[Math.floor(i / 4)], semana: (i % 4) + 1,
+    dias: ['1 a 7', '8 a 14', '15 a 21', '22 ao fim'][i % 4], texto, feito: i < 4,
+  }));
+  const medidas = Array.from({ length: 13 }, (_, i) => ({
+    idx: i, data: i === 0 ? START : ymd(new Date(2027, i, 0)), peso: null, cintura: i === 0 ? 128 : null,
+    quadril: null, peito: null, braco: null, coxa: null, foto: i === 0, obs: '',
+  }));
+  const itens = ITENS.map(([item, categoria, unidade, proteina, troca]) => ({ item, categoria, unidade, proteina, troca, porque: '' }));
+  const precos = [];
+  const compra = (data, item, mercado, qtd, preco) => precos.push({ data, item, mercado, qtd, preco, obs: '' });
+  compra('2027-01-04', 'Peito de frango', 'Mercado A', 2, 39.8);
+  compra('2027-01-04', 'Ovos', 'Mercado A', 2.5, 27.5);
+  compra('2027-01-04', 'Arroz', 'Mercado A', 5, 29.9);
+  compra('2027-01-11', 'Peito de frango', 'Mercado B', 2, 35.8);
+  compra('2027-01-11', 'Whey protein', 'Loja online', 0.9, 119.9);
+  compra('2027-02-02', 'Peito de frango', 'Mercado A', 2, 44.9);
+  compra('2027-02-02', 'Ovos', 'Mercado B', 2.5, 24.9);
+  compra('2027-02-02', 'Iogurte natural', 'Mercado A', 7, 27.3);
+  compra('2027-02-08', 'Patinho moído', 'Açougue', 1, 46.9);
+  compra('2027-02-08', 'Feijão', 'Mercado A', 1, 8.9);
+  compra('2027-02-09', 'Diversos (hortifruti)', 'Feira', 1, 210);
+  const s = {
+    config: { ...CONFIG }, plano, diario, desafios, medidas, itens, precos: [],
+    orcamento: { mensal: 800, tolerancia: 0.1 }, fotos: [], nextRow: 2, fds: FDS,
+  };
+  precos.forEach((p) => addPriceDemo(s, p));
+  return s;
+}
+
+function recalcMedias(diario) {
+  diario.forEach((d, i) => {
+    if (d.peso === null) { d.media = null; return; }
+    const janela = diario.slice(Math.max(0, i - 6), i + 1).map((x) => x.peso).filter((x) => x !== null);
+    d.media = Math.round((janela.reduce((a, b) => a + b, 0) / janela.length) * 10) / 10;
+  });
+}
+
+function recalcPlano(s) {
+  s.plano.forEach((p, i) => {
+    const fim = ymd(new Date(2027, i + 1, 0));
+    const ini = addDays(fim, -6);
+    const pesos = s.diario.filter((d) => d.data >= ini && d.data <= fim && d.peso !== null).map((d) => d.peso);
+    p.pesoReal = pesos.length ? Math.round((pesos.reduce((a, b) => a + b, 0) / pesos.length) * 10) / 10 : null;
+  });
+  s.medidas.forEach((m) => {
+    const d = s.diario.find((x) => x.data === m.data);
+    m.peso = d ? d.media : null;
+  });
+}
+
+function addPriceDemo(s, p) {
+  let it = s.itens.find((i) => i.item.toLowerCase() === p.item.toLowerCase());
+  if (!it) {
+    it = { item: p.item, categoria: p.categoria || 'Outros', unidade: p.unidade || 'unidade', proteina: Number(p.proteina) || 0, troca: '', porque: '' };
+    s.itens.push(it);
+  }
+  const precoUnid = p.preco / p.qtd;
+  const row = { row: s.nextRow++, data: p.data, item: it.item, mercado: p.mercado || '', qtd: Number(p.qtd), unidade: it.unidade,
+    preco: Number(p.preco), precoUnid, custoProt: it.proteina > 0 ? (precoUnid / it.proteina) * 100 : null, obs: p.obs || '' };
+  s.precos.push(row);
+  return row;
+}
+
+async function demo(action, p) {
+  await new Promise((r) => setTimeout(r, 120));
+  const s = demoState();
+  const pronto = (x) => { recalcPlano(s); saveDemo(s); return x; };
+  switch (action) {
+    case 'ping': return { pong: true, demo: true };
+    case 'bootstrap':
+      recalcPlano(s);
+      return JSON.parse(JSON.stringify({ fds: FDS, ...s, fotos: s.fotos.map(({ dataUrl, ...f }) => f), lidoEm: new Date().toISOString() }));
+    case 'saveDay': {
+      const d = s.diario.find((x) => x.data === p.data);
+      if (!d) throw new ApiError('O diário vai de 01/01/2027 a 31/12/2027.');
+      Object.assign(d, { peso: p.peso, kcal: p.kcal, proteina: p.proteina, passos: p.passos, treino: p.treino || '', agua: p.agua, sono: p.sono, plano: !!p.plano, obs: p.obs || '', doses: p.doses ?? null });
+      recalcMedias(s.diario);
+      return pronto({ data: d.data, media: d.media, metaPeso: d.metaPeso });
+    }
+    case 'addPrice': return pronto(addPriceDemo(s, p));
+    case 'deletePrice': s.precos = s.precos.filter((x) => x.row !== p.row); return pronto({ removido: p.row });
+    case 'saveItem': {
+      const it = s.itens.find((i) => i.item === p.item);
+      if (it) Object.assign(it, p); else s.itens.push({ troca: '', porque: '', proteina: 0, ...p });
+      return pronto({});
+    }
+    case 'setChallenge': s.desafios.find((x) => x.row === p.row).feito = !!p.feito; return pronto({});
+    case 'setMonthChallenge': s.plano[p.mes - 1].desafioFeito = !!p.feito; return pronto({});
+    case 'setBudget': Object.assign(s.orcamento, { mensal: p.mensal ?? s.orcamento.mensal, tolerancia: p.tolerancia ?? s.orcamento.tolerancia }); return pronto(s.orcamento);
+    case 'saveMeasures': Object.assign(s.medidas[p.idx], p); return pronto(s.medidas[p.idx]);
+    case 'uploadPhoto': {
+      const f = { row: s.nextRow++, fileId: 'demo-' + Date.now(), data: p.data, tipo: p.tipo, peso: p.peso, obs: p.obs || '', dataUrl: 'data:image/jpeg;base64,' + p.base64 };
+      s.fotos.push(f);
+      return pronto({ ...f, dataUrl: undefined });
+    }
+    case 'getPhoto': {
+      const f = s.fotos.find((x) => x.fileId === p.fileId);
+      if (!f) throw new ApiError('Foto não encontrada.');
+      return { fileId: f.fileId, dataUrl: f.dataUrl };
+    }
+    case 'deletePhoto': s.fotos = s.fotos.filter((x) => x.fileId !== p.fileId); return pronto({});
+    default: throw new ApiError('Ação desconhecida: ' + action);
+  }
+}
