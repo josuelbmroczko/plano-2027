@@ -22,6 +22,9 @@ const ABA = {
   orcamento: 'Orçamento',
   fotos: 'Fotos',
   fds: 'Fim de Semana',
+  cardapio: 'Cardápio',
+  alimentos: 'Alimentos', // criada pelo app no primeiro cadastro
+  pratos: 'Pratos', // idem
 };
 
 /* ---------- Entrada ---------- */
@@ -72,6 +75,14 @@ const ACTIONS = {
   ping: () => ({ pong: true, hora: Utilities.formatDate(new Date(), TZ, 'dd/MM/yyyy HH:mm') }),
   bootstrap: bootstrap_,
   saveDay: saveDay_,
+  addDay: addDay_,
+  salvarRotina: salvarRotina_,
+  salvarAlimento: salvarAlimento_,
+  removerAlimento: (p) => removerNome_(ABA.alimentos, p.nome),
+  salvarPrato: salvarPrato_,
+  removerPrato: (p) => removerNome_(ABA.pratos, p.nome),
+  salvarInscricao: salvarInscricao_,
+  removerInscricao: removerInscricao_,
   addPrice: addPrice_,
   deletePrice: deletePrice_,
   saveItem: saveItem_,
@@ -96,6 +107,10 @@ function bootstrap_() {
     orcamento: readOrcamento_(),
     fotos: readFotos_(),
     fds: readFds_(),
+    cardapio: readCardapio_(),
+    alimentos: readAlimentos_(),
+    pratos: readPratos_(),
+    estado: readEstado_(),
     lidoEm: new Date().toISOString(),
   };
 }
@@ -225,6 +240,14 @@ function readFds_() {
   };
 }
 
+function readCardapio_() {
+  const sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(ABA.cardapio);
+  if (!sh) return [];
+  return sh.getRange(4, 1, Math.min(60, sh.getMaxRows() - 3), 5).getValues()
+    .filter((r) => r[0] && r[1] && num_(r[3]) !== null)
+    .map((r) => ({ refeicao: r[0], opcao: r[1], comer: r[2], kcal: num_(r[3]), proteina: num_(r[4]) || 0 }));
+}
+
 /* ---------- Escrita ---------- */
 
 function saveDay_(p) {
@@ -235,8 +258,48 @@ function saveDay_(p) {
   sh.getRange(row, 8, 1, 2).setValues([[cell_(p.proteina), cell_(p.passos)]]);
   sh.getRange(row, 11, 1, 6).setValues([[p.treino || '', cell_(p.agua), cell_(p.sono), p.plano === true, p.obs || '', cell_(p.doses)]]);
   SpreadsheetApp.flush();
+  gravarMarcas_(p.data, p.marca);
   const r = sh.getRange(row, 1, 1, 15).getValues()[0];
   return { data: p.data, media: num_(r[3]), metaPeso: num_(r[4]) };
+}
+
+/**
+ * Registro rápido: soma ou define só alguns campos do dia, sem mexer no resto.
+ * p = { data, op, somar: {agua, kcal, proteina, doses}, definir: {peso, sono, passos, kcal, treino, plano…},
+ *       marca: {almoco: 745}, desmarca: ['almoco'], usou: 'Omelete rápido' }
+ */
+function addDay_(p) {
+  const COL = { peso: 3, kcal: 6, proteina: 8, passos: 9, treino: 11, agua: 12, sono: 13, plano: 14, doses: 16 };
+  const row = diarioRow_(p.data);
+  const sh = sheet_(ABA.diario);
+  const cache = CacheService.getScriptCache();
+  const repetido = p.op && cache.get('op:' + p.op); // reenvio da fila: não soma de novo
+  if (!repetido) {
+    const somar = p.somar || {};
+    ['agua', 'kcal', 'proteina', 'doses'].forEach((c) => {
+      const n = Number(somar[c]);
+      if (!n) return;
+      const cel = sh.getRange(row, COL[c]);
+      cel.setValue(Math.max(0, Math.round(((num_(cel.getValue()) || 0) + n) * 100) / 100));
+    });
+    const definir = p.definir || {};
+    ['peso', 'sono', 'passos', 'kcal', 'proteina', 'agua', 'doses'].forEach((c) => { if (c in definir) sh.getRange(row, COL[c]).setValue(cell_(definir[c])); });
+    if ('treino' in definir) sh.getRange(row, COL.treino).setValue(definir.treino || '');
+    if ('plano' in definir) sh.getRange(row, COL.plano).setValue(definir.plano === true);
+    gravarMarcas_(p.data, p.marca, p.desmarca);
+    if (p.usou) {
+      const usos = prop_('USOS', {});
+      usos[p.usou] = (usos[p.usou] || 0) + 1;
+      setProp_('USOS', usos);
+    }
+    if (p.op) cache.put('op:' + p.op, '1', 21600);
+    SpreadsheetApp.flush();
+  }
+  const r = sh.getRange(row, 1, 1, 16).getValues()[0];
+  return {
+    data: p.data, peso: num_(r[2]), media: num_(r[3]), kcal: num_(r[5]), proteina: num_(r[7]), passos: num_(r[8]),
+    treino: r[10] || '', agua: num_(r[11]), sono: num_(r[12]), plano: r[13] === true, doses: num_(r[15]),
+  };
 }
 
 function addPrice_(p) {
@@ -317,6 +380,176 @@ function saveMeasures_(p) {
   sh.getRange(row, 3, 1, 5).setValues([[cell_(p.cintura), cell_(p.quadril), cell_(p.peito), cell_(p.braco), cell_(p.coxa)]]);
   sh.getRange(row, 9, 1, 2).setValues([[p.foto === true, p.obs || '']]);
   return readMedidas_()[idx];
+}
+
+/* ---------- Alimentos e pratos próprios ---------- */
+
+const CABECALHO = {
+  Alimentos: ['Alimento', 'Grupo', 'Calorias (100 g)', 'Proteína (100 g)', 'Carboidrato (100 g)', 'Gordura (100 g)', 'Fibra (100 g)', 'Medida', 'Gramas da medida'],
+  Pratos: ['Prato', 'Itens (alimento: gramas)', 'Calorias', 'Proteína (g)'],
+};
+const GRUPO_NOME = { prot: 'Proteína', carb: 'Carboidrato', veg: 'Legume', fruta: 'Fruta', outro: 'Outro' };
+
+function linhasDe_(nome) {
+  const sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(nome);
+  if (!sh) return [];
+  const last = lastRowIn_(sh, 1);
+  return last < 2 ? [] : sh.getRange(2, 1, last - 1, CABECALHO[nome].length).getValues().filter((r) => r[0] !== '');
+}
+
+function readAlimentos_() {
+  const id = {};
+  Object.keys(GRUPO_NOME).forEach((k) => { id[GRUPO_NOME[k].toLowerCase()] = k; });
+  return linhasDe_(ABA.alimentos).filter((r) => num_(r[2]) !== null).map((r) => ({
+    nome: String(r[0]), grupo: id[String(r[1]).toLowerCase()] || 'outro', kcal: num_(r[2]), proteina: num_(r[3]) || 0, carbo: num_(r[4]) || 0,
+    gordura: num_(r[5]) || 0, fibra: num_(r[6]) || 0, medida: String(r[7] || ''), gramas: num_(r[8]) || 100,
+  }));
+}
+
+function readPratos_() {
+  return linhasDe_(ABA.pratos).map((r) => ({
+    nome: String(r[0]), kcal: num_(r[2]) || 0, proteina: num_(r[3]) || 0,
+    itens: String(r[1]).split(';').map((x) => {
+      const i = x.lastIndexOf(':');
+      return [x.slice(0, i).trim(), Number(x.slice(i + 1).replace(',', '.'))];
+    }).filter((x) => x[0] && x[1] > 0),
+  }));
+}
+
+/** Texto digitado pela pessoa: sem começar como fórmula e sem os separadores da lista de itens. */
+function texto_(s) {
+  return String(s || '').replace(/[;\n]/g, ' ').replace(/^[=+\-@\s]+/, '').trim().slice(0, 80);
+}
+
+function gravarNome_(aba, valores) {
+  if (!valores[0]) throw new Error('Informe o nome.');
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  let sh = ss.getSheetByName(aba);
+  if (!sh) {
+    sh = ss.insertSheet(aba, ss.getSheets().length);
+    sh.getRange(1, 1, 1, CABECALHO[aba].length).setValues([CABECALHO[aba]]);
+    sh.setFrozenRows(1);
+  }
+  const row = linhaDoNome_(sh, valores[0]) || lastRowIn_(sh, 1) + 1;
+  if (row > sh.getMaxRows()) sh.insertRowsAfter(sh.getMaxRows(), 50);
+  sh.getRange(row, 1, 1, valores.length).setValues([valores]);
+  return { row: row };
+}
+
+function linhaDoNome_(sh, nome) {
+  const last = lastRowIn_(sh, 1);
+  if (last < 2) return 0;
+  const i = sh.getRange(2, 1, last - 1, 1).getValues().map((r) => String(r[0]).toLowerCase()).indexOf(String(nome).toLowerCase());
+  return i < 0 ? 0 : i + 2;
+}
+
+function removerNome_(aba, nome) {
+  const sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(aba);
+  const row = sh && linhaDoNome_(sh, nome);
+  if (row) sh.deleteRow(row);
+  return { removido: row || 0 };
+}
+
+function salvarAlimento_(p) {
+  if (num_(p.kcal) === null) throw new Error('Informe as calorias.');
+  return gravarNome_(ABA.alimentos, [texto_(p.nome), GRUPO_NOME[p.grupo] || 'Outro', Number(p.kcal), Number(p.proteina) || 0, Number(p.carbo) || 0,
+    Number(p.gordura) || 0, Number(p.fibra) || 0, texto_(p.medida), Number(p.gramas) || 100]);
+}
+
+function salvarPrato_(p) {
+  const itens = (p.itens || []).map((x) => texto_(x[0]) + ': ' + Number(x[1])).join('; ');
+  if (!itens) throw new Error('O prato está vazio.');
+  return gravarNome_(ABA.pratos, [texto_(p.nome), itens, Number(p.kcal) || 0, Number(p.proteina) || 0]);
+}
+
+/* ---------- Rotina, hábitos e avisos (ficam nas propriedades do script, não nas abas) ---------- */
+
+function prop_(nome, padrao) {
+  try { return JSON.parse(PropertiesService.getScriptProperties().getProperty(nome)) || padrao; } catch (err) { return padrao; }
+}
+
+function setProp_(nome, valor) {
+  PropertiesService.getScriptProperties().setProperty(nome, JSON.stringify(valor));
+}
+
+function inscricoes_() {
+  const todas = PropertiesService.getScriptProperties().getProperties();
+  return Object.keys(todas).filter((k) => k.indexOf('INSC_') === 0).map((k) => JSON.parse(todas[k]));
+}
+
+function chaveInscricao_(endpoint) {
+  const h = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, String(endpoint));
+  return 'INSC_' + Utilities.base64EncodeWebSafe(h).slice(0, 24);
+}
+
+function readEstado_() {
+  return { rotina: prop_('ROTINA', {}), marcas: prop_('MARCAS', {}), usos: prop_('USOS', {}), aparelhos: inscricoes_().length };
+}
+
+/** Guarda a que horas cada coisa foi feita, para o app aprender os seus horários (últimos 30 dias). */
+function gravarMarcas_(data, marca, desmarca) {
+  if (!marca && !(desmarca && desmarca.length)) return;
+  const m = prop_('MARCAS', {});
+  const d = m[data] || {};
+  Object.keys(marca || {}).forEach((k) => { if (!(k in d)) d[k] = Number(marca[k]); });
+  (desmarca || []).forEach((k) => { delete d[k]; });
+  m[data] = d;
+  Object.keys(m).sort().slice(0, -30).forEach((k) => { delete m[k]; });
+  setProp_('MARCAS', m);
+}
+
+function salvarRotina_(p) {
+  setProp_('ROTINA', p.rotina || {});
+  return { rotina: p.rotina || {} };
+}
+
+function salvarInscricao_(p) {
+  if (!p.inscricao || !p.inscricao.endpoint) throw new Error('Inscrição de avisos inválida.');
+  const props = PropertiesService.getScriptProperties();
+  props.setProperty(chaveInscricao_(p.inscricao.endpoint), JSON.stringify(p.inscricao));
+  if (/^https:\/\//.test(p.appUrl || '')) props.setProperty('APP_URL', p.appUrl);
+  ligarGatilho_();
+  return { aparelhos: inscricoes_().length };
+}
+
+function removerInscricao_(p) {
+  PropertiesService.getScriptProperties().deleteProperty(chaveInscricao_(p.endpoint));
+  return { aparelhos: inscricoes_().length };
+}
+
+function ligarGatilho_() {
+  const existe = ScriptApp.getProjectTriggers().some((t) => t.getHandlerFunction() === 'dispararAvisos');
+  if (!existe) ScriptApp.newTrigger('dispararAvisos').timeBased().everyMinutes(15).create();
+}
+
+/** Roda sozinha a cada 15 minutos: manda os dados para a Vercel, que decide e envia os avisos da hora. */
+function dispararAvisos() {
+  const props = PropertiesService.getScriptProperties();
+  const url = props.getProperty('APP_URL');
+  const lista = inscricoes_();
+  if (!url || !lista.length) return;
+
+  const resp = UrlFetchApp.fetch(url + '/api/avisos', {
+    method: 'post',
+    contentType: 'application/json',
+    headers: { Authorization: 'Bearer ' + props.getProperty('API_TOKEN') },
+    payload: JSON.stringify({
+      dados: {
+        config: readConfig_(), plano: readPlano_(), diario: readDiario_(), desafios: readDesafios_(),
+        fds: readFds_(), cardapio: readCardapio_(), estado: readEstado_(),
+      },
+      inscricoes: lista,
+      enviados: prop_('ENVIADOS', {}),
+    }),
+    muteHttpExceptions: true,
+  });
+  if (resp.getResponseCode() !== 200) throw new Error('A Vercel respondeu ' + resp.getResponseCode() + ': ' + resp.getContentText().slice(0, 200));
+
+  const r = JSON.parse(resp.getContentText()).data;
+  const antes = prop_('ENVIADOS', {});
+  const ids = antes.data === r.data ? antes.ids : [];
+  if (r.enviados.length) setProp_('ENVIADOS', { data: r.data, ids: ids.concat(r.enviados) });
+  r.mortas.forEach((endpoint) => removerInscricao_({ endpoint: endpoint }));
 }
 
 /* ---------- Fotos (ficam privadas no seu Google Drive) ---------- */
@@ -425,4 +658,7 @@ function testarInstalacao() {
   Logger.log(token ? 'API_TOKEN configurado.' : 'FALTA configurar API_TOKEN em Configurações do projeto > Propriedades do script.');
   Logger.log('Pasta de fotos: ' + photoFolder_().getUrl());
   Logger.log('Dias no diário: ' + readDiario_().length);
+  Logger.log('Opções no cardápio: ' + readCardapio_().length);
+  Logger.log('Gatilhos ativos: ' + ScriptApp.getProjectTriggers().length);
+  Logger.log('Aparelhos com avisos: ' + inscricoes_().length);
 }

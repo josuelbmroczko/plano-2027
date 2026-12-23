@@ -4,10 +4,18 @@ import {
   FIM, dia, stats, classeImc, alertas, planoDoMes, desafioDaSemana,
   precoStats, analisarCompra, rankingProteina, orcamentoMes, sugestoesEconomia, itemInfo, fimDeSemana,
 } from './rules.js';
+import {
+  estadoDe, habito, relogio, minutos, MODOS, REFEICOES, avisosDoDia, diaDificil, eventos,
+} from './rotina.js';
+import * as H from './hoje.js';
+import * as P from './prato.js';
+import { acharAlimento, totalPrato, porCem } from './alimentos.js';
+import * as avisos from './avisos.js';
+import { animarMedidores, trocarTela, festejar, vibrar } from './efeitos.js';
 import { AJUDA, GRUPOS, REGRAS } from './help.js';
 import { ymd, parse, addDays, diffDays, br, brCurto, diaSemana, num, int, brl, esc, toNum } from './util.js';
 
-const VERSAO = '1.0.0';
+const VERSAO = '2.0.0';
 const $ = (s, el = document) => el.querySelector(s);
 const app = $('#app');
 
@@ -15,6 +23,15 @@ let D = api.getCache();
 let diaSel = null;
 let ultimoErro = null;
 const fotoCache = new Map();
+let sujo = false; // há algo digitado e não salvo na tela
+let mudancas = 0; // conta registros feitos, para uma leitura antiga não apagar um registro novo
+let pendentes = 0;
+let desfazer = null;
+let formAberto = false;
+let telaAtual = null;
+let situacaoAvisos = null;
+let lidoEm = 0;
+let refeicaoPrato = null;
 
 /* ---------- Utilidades de tela ---------- */
 
@@ -22,9 +39,11 @@ function toast(msg, tipo = '') {
   const t = document.createElement('div');
   t.className = `toast ${tipo}`;
   t.innerHTML = msg;
-  document.body.appendChild(t);
-  setTimeout(() => t.classList.add('sai'), 3200);
-  setTimeout(() => t.remove(), 3800);
+  document.querySelectorAll('.toast').forEach((x) => x !== t && x.remove());
+  (document.querySelector('dialog[open]') || document.body).append(t);
+  const ms = t.querySelector('button') ? 6000 : 3200;
+  setTimeout(() => t.classList.add('sai'), ms);
+  setTimeout(() => t.remove(), ms + 500);
 }
 
 function helpDoErro(e) {
@@ -44,6 +63,11 @@ function hojeApp() {
   return api.hoje();
 }
 
+function agoraMin() {
+  const d = new Date();
+  return d.getHours() * 60 + d.getMinutes();
+}
+
 function diaPadrao() {
   const h = hojeApp();
   return h < START ? START : h > FIM ? FIM : h;
@@ -56,17 +80,29 @@ function nivelIcone(n) {
 /* ---------- Dados ---------- */
 
 async function atualizar(silencioso = false) {
+  if (api.precisaEntrar()) return render();
   try {
-    const enviados = await api.flushOutbox();
-    if (enviados) toast(`${enviados} registro(s) da fila enviados à planilha.`);
-    D = await api.call('bootstrap');
+    const f = await api.flushOutbox();
+    if (f.enviados) toast(`${f.enviados} registro(s) da fila enviados à planilha.`);
+    if (f.recusados.length) toast(`A planilha recusou ${f.recusados.length} registro(s): ${esc(f.recusados[0])}`, 'erro');
+    const antes = mudancas;
+    const novo = await api.call('bootstrap');
+    // Se algo foi registrado enquanto a planilha respondia, esta leitura já nasceu velha
+    if (antes !== mudancas || pendentes || api.outbox().length) return renderStatus();
+    D = novo;
+    lidoEm = Date.now();
     api.setCache(D);
     if (!silencioso) toast('Dados atualizados.');
   } catch (e) {
-    if (!D) app.innerHTML = telaSemDados(e);
-    mostrarErro(e);
+    if (e.code === 'LOGIN') return render();
+    if (!D) { app.innerHTML = telaSemDados(e); return; }
+    if (!(silencioso && e.code === 'REDE')) mostrarErro(e);
   }
-  render();
+  if (!sujo && !document.querySelector('dialog[open]') && !digitando()) render();
+}
+
+function digitando() {
+  return document.activeElement?.matches('#app input, #app textarea, #app select');
 }
 
 function telaSemDados(e) {
@@ -78,7 +114,7 @@ function telaSemDados(e) {
 
 const ROTAS = {
   hoje: viewHoje, progresso: viewProgresso, mercado: viewMercado, item: viewItem, fotos: viewFotos,
-  mais: viewMais, desafios: viewDesafios, plano: viewPlano, ajuda: viewAjuda, config: viewConfig,
+  mais: viewMais, desafios: viewDesafios, plano: viewPlano, ajuda: viewAjuda, config: viewConfig, rotina: viewRotina, alimentos: viewAlimentos,
 };
 
 function rota() {
@@ -86,30 +122,69 @@ function rota() {
   return { nome: ROTAS[nome] ? nome : 'hoje', arg: resto.map(decodeURIComponent).join('/') };
 }
 
+const ORDEM = ['hoje', 'progresso', 'mercado', 'fotos', 'mais'];
+function abaDe(nome) {
+  return ORDEM.includes(nome) ? nome : nome === 'item' ? 'mercado' : 'mais';
+}
+
 function render() {
   const { nome, arg } = rota();
-  document.querySelectorAll('nav a').forEach((a) => {
-    const alvo = a.getAttribute('href').split('/')[1];
-    const grupoMais = ['mais', 'desafios', 'plano', 'ajuda', 'config'];
-    a.classList.toggle('ativo', alvo === nome || (alvo === 'mais' && grupoMais.includes(nome)) || (alvo === 'mercado' && nome === 'item'));
+  const chave = `${nome}/${nome === 'hoje' ? '' : arg}`;
+  if (chave === telaAtual || !telaAtual) return desenhar(nome, arg, chave);
+  const de = ORDEM.indexOf(abaDe(telaAtual.split('/')[0])), para = ORDEM.indexOf(abaDe(nome));
+  trocarTela(para < de ? 'volta' : 'vai', () => desenhar(nome, arg, chave));
+}
+
+function desenhar(nome, arg, chave) {
+  const nova = chave !== telaAtual;
+  telaAtual = chave;
+  // Redesenhar a mesma tela não pode apagar o que está sendo digitado
+  const digitado = nova || !sujo ? [] : [...app.querySelectorAll('[data-sujo]')].map((x) => [x.form.dataset.form, x.name, x.value, x.checked]);
+  sujo = digitado.length > 0;
+  const aba = ORDEM.indexOf(abaDe(nome));
+  document.querySelector('nav').style.setProperty('--aba', aba);
+  document.querySelectorAll('nav a').forEach((a, i) => {
+    a.classList.toggle('ativo', i === aba);
+    if (i === aba) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
   });
+  const entrar = api.precisaEntrar() && nome !== 'ajuda';
+  document.body.dataset.tela = entrar ? 'entrar' : nome;
+  document.body.dataset.fase = H.fase(agoraMin());
   renderStatus();
-  if (!D) {
-    if (nome === 'config' || nome === 'ajuda') app.innerHTML = ROTAS[nome](arg);
-    else app.innerHTML = '<section class="card"><p>Carregando…</p></section>';
-    return;
-  }
-  app.innerHTML = ROTAS[nome](arg);
-  window.scrollTo(0, 0);
+  if (entrar) app.innerHTML = viewEntrar();
+  else if (!D && !['config', 'ajuda'].includes(nome)) app.innerHTML = '<div class="espera" aria-label="Carregando"><i></i><i></i><i></i></div>';
+  else app.innerHTML = ROTAS[nome](arg);
+  digitado.forEach(([form, nome2, valor, marcado]) => {
+    const x = app.querySelector(`form[data-form="${form}"]`)?.elements[nome2];
+    if (x && 'value' in x) { x.value = valor; x.checked = marcado; x.dataset.sujo = '1'; }
+  });
+  if (nova) window.scrollTo(0, 0);
+  if (entrar || !D) return;
+  animarMedidores(app);
   if (nome === 'mercado') atualizarAnalise();
   if (nome === 'fotos') carregarMiniaturas();
+  if (nome === 'rotina') verAvisos();
+  if (nome === 'hoje') {
+    H.animarCeu(app);
+    if (arg) { // veio de um aviso, por exemplo #/hoje/almoco
+      history.replaceState(null, '', '#/hoje');
+      fazer(arg);
+    }
+  }
+}
+
+function viewEntrar() {
+  return `<section class="card entrar"><h2>Seu plano, só seu</h2><p>Digite a senha que você criou na Vercel. Este aparelho fica conectado por 6 meses.</p>
+    <form data-form="entrar" class="grade"><input type="text" name="usuario" autocomplete="username" value="plano-2027" hidden>
+      <label class="largo">Senha<input type="password" name="senha" autocomplete="current-password" required></label>
+      <button class="btn largo">Entrar</button></form></section>`;
 }
 
 function renderStatus() {
   const s = $('#status');
   const partes = [];
-  if (api.isDemo()) partes.push('<a href="#/config">Modo demonstração: toque para conectar a planilha</a>');
-  if (!navigator.onLine) partes.push('Sem internet: o que você salvar vai para a fila');
+  if (api.isDemo()) partes.push('<a href="#/config">Dados de exemplo. Conectar a planilha</a>');
+  if (!navigator.onLine) partes.push('Sem internet, mas pode registrar');
   const fila = api.outbox().length;
   if (fila) partes.push(`${fila} registro(s) esperando envio`);
   s.innerHTML = partes.join(' · ');
@@ -118,6 +193,18 @@ function renderStatus() {
 
 window.addEventListener('hashchange', render);
 window.addEventListener('online', () => atualizar(true));
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) return;
+  if (diaSel && diaSel < diaPadrao() && !sujo) diaSel = null; // virou o dia com o app aberto
+  if (Date.now() - lidoEm > 120000) atualizar(true);
+});
+setInterval(() => {
+  if (!document.hidden && rota().nome === 'hoje' && !sujo && !document.querySelector('dialog[open]') && !app.contains(document.activeElement)) render();
+}, 60000);
+navigator.serviceWorker?.addEventListener('message', (e) => {
+  if (e.data?.abrir) location.hash = e.data.abrir.replace(/^\/?#?/, '#');
+  if (e.data?.atualizar) atualizar(true);
+});
 window.addEventListener('offline', renderStatus);
 
 /* ---------- Hoje ---------- */
@@ -127,32 +214,38 @@ function viewHoje() {
   if (!diaSel) diaSel = diaPadrao();
   const d = dia(D, diaSel);
   const p = planoDoMes(D, diaSel);
-  const al = alertas(D, h);
+  const E = estadoDe(D);
+  const al = alertas(D, h).filter((a) => a.help !== 'comecar'); // a contagem já está no topo
   const des = desafioDaSemana(D, diaSel);
   const st = stats(D, h);
+  const ehHoje = diaSel === h;
 
   let html = '';
-  if (h < START) {
-    html += `<section class="card destaque"><h2>Faltam ${diffDays(START, h)} dias</h2>
-      <p>O plano começa em 01/01/2027. Até lá:</p><ul>${AJUDA.comecar.passos.map((x) => `<li>${esc(x)}</li>`).join('')}</ul></section>`;
+  if (ehHoje) html += H.ceu(D, E, h, agoraMin()) + H.modos(E, h) + H.medidores(D, E, h) + cardFds(h);
+  else if (h < START) {
+    html += `<section class="ceu"><div class="chao so"><h2>Faltam ${diffDays(START, h)} dias</h2><p>O plano começa em 01/01/2027. Ligue os avisos e ajuste seus horários antes.</p>
+      <a class="btn claro" href="#/rotina">Ajustar meu dia</a></div></section>
+      <section class="card"><h3>Para chegar pronto</h3><ul>${AJUDA.comecar.passos.map((x) => `<li>${esc(x)}</li>`).join('')}</ul></section>`;
   }
 
   if (al.length) {
-    html += `<section class="alertas">${al.slice(0, 4).map(alertaHtml).join('')}
-      ${al.length > 4 ? `<details><summary>Ver mais ${al.length - 4} aviso(s)</summary>${al.slice(4).map(alertaHtml).join('')}</details>` : ''}</section>`;
+    html += `<section class="alertas">${al.slice(0, 3).map(alertaHtml).join('')}
+      ${al.length > 3 ? `<details><summary>Ver mais ${al.length - 3} aviso(s)</summary>${al.slice(3).map(alertaHtml).join('')}</details>` : ''}</section>`;
   }
 
   html += `<section class="card">
+    <h3>Desafio da semana</h3>
+    <label class="check grande"><input type="checkbox" data-act="desafio" data-row="${des.row}" ${des.feito ? 'checked' : ''}> ${esc(des.texto)}</label>
+    <p class="muted">Dias ${esc(des.dias)} de ${esc(des.mes)}</p>
+    <p><b>Foco do mês:</b> ${esc(p.foco)}</p>
+    <p class="muted">${st.sequencia} dia(s) seguidos registrando. ${num(Math.max(0, st.perdido))} kg a menos desde o início.</p>
+  </section>`;
+
+  html += `<section class="card"><details data-guarda="form" ${formAberto || !ehHoje ? 'open' : ''}><summary><b>Registro completo do dia</b></summary>
     <div class="datanav">
       <button data-act="dia" data-n="-1" aria-label="Dia anterior">‹</button>
-      <div><strong>${diaSel === h ? 'Hoje' : esc(diaSemana(diaSel))}</strong><span>${br(diaSel)}</span></div>
+      <div><strong>${ehHoje ? 'Hoje' : esc(diaSemana(diaSel))}</strong><span>${br(diaSel)}, meta ${num(d?.metaPeso)} kg</span></div>
       <button data-act="dia" data-n="1" aria-label="Próximo dia">›</button>
-    </div>
-    <div class="metas">
-      <div><span>Meta de peso</span><b>${num(d?.metaPeso)} kg</b></div>
-      <div><span>Calorias</span><b>${int(d?.metaKcal)}</b></div>
-      <div><span>Proteína</span><b>${int(p.proteina)} g</b></div>
-      <div><span>Passos</span><b>${int(d?.metaPassos)}</b></div>
     </div>
     <form data-form="dia" class="grade">
       <label>Peso (kg)<input name="peso" inputmode="decimal" placeholder="ex.: 117,4" value="${val(d?.peso)}"></label>
@@ -163,24 +256,113 @@ function viewHoje() {
       <label>Água (litros)<input name="agua" inputmode="decimal" placeholder="ex.: 2,5" value="${val(d?.agua)}"></label>
       <label>Sono (horas)<input name="sono" inputmode="decimal" placeholder="ex.: 7,5" value="${val(d?.sono)}"></label>
       <label>Álcool (doses)<input name="doses" inputmode="decimal" placeholder="0" value="${val(d?.doses)}"></label>
-      <label class="check"><input type="checkbox" name="plano" ${d?.plano ? 'checked' : ''}> Segui o plano hoje</label>
+      <label class="check largo"><input type="checkbox" name="plano" ${d?.plano ? 'checked' : ''}> Segui o plano hoje</label>
       <label class="largo">Observação<textarea name="obs" rows="2" placeholder="O que aconteceu, como foi a fome, humor…">${esc(d?.obs || '')}</textarea></label>
       <button class="btn largo" type="submit">Salvar o dia</button>
     </form>
     ${d?.media ? `<p class="muted">Média de 7 dias: <b>${num(d.media)} kg</b></p>` : ''}
-  </section>`;
-
-  html += cardFds(diaSel);
-
-  html += `<section class="card">
-    <h3>Desafio da semana</h3>
-    <label class="check grande"><input type="checkbox" data-act="desafio" data-row="${des.row}" ${des.feito ? 'checked' : ''}> ${esc(des.texto)}</label>
-    <p class="muted">${esc(des.mes)}, semana ${des.semana} (dias ${esc(des.dias)})</p>
-    <h3>Foco de ${MESES[p.mes - 1]}</h3><p>${esc(p.foco)}</p>
-  </section>`;
-
-  html += `<section class="card mini"><span>Sequência: <b>${st.sequencia}</b> dia(s)</span><span>Perdido: <b>${num(st.perdido)} kg</b></span></section>`;
+  </details></section>`;
   return html;
+}
+
+/* ---------- Registro rápido ---------- */
+
+function folha(html) {
+  document.querySelector('dialog.folha')?.remove();
+  const f = document.createElement('dialog');
+  f.className = 'folha';
+  f.innerHTML = `<button class="fechar" data-act="fechar-folha" aria-label="Fechar">×</button>${html}`;
+  document.body.append(f);
+  f.addEventListener('click', (e) => { if (e.target === f) f.close(); });
+  f.addEventListener('close', () => f.remove());
+  f.showModal();
+}
+function fecharFolha() {
+  document.querySelector('dialog.folha')?.close();
+}
+
+function refeicaoDaVez() {
+  const ev = eventos(D, estadoDe(D), diaSel).filter((x) => REFEICOES[x.id]);
+  const m = agoraMin();
+  return (ev.filter((x) => !x.feito && x.hora <= m + 90).pop() || ev.find((x) => !x.feito) || ev[ev.length - 1]).id;
+}
+
+function fazer(id) {
+  if (diaSel !== hojeApp()) return;
+  if (id === 'agua') registrar({ somar: { agua: 0.5 } }, '500 ml de água.');
+  else if (id === 'peso') folha(H.folhaPeso(D, diaSel));
+  else if (id === 'passos') folha(H.folhaPassos(D, diaSel));
+  else if (id === 'treino') folha(H.folhaTreino(D, estadoDe(D), diaSel));
+  else if (id === 'fechar') folha(H.folhaFechar(D, diaSel));
+  else if (id === 'refeicao' || REFEICOES[id]) folha(H.folhaRefeicao(D, estadoDe(D), diaSel, REFEICOES[id] ? id : refeicaoDaVez()));
+}
+
+/** Mostra na hora, manda para a planilha em seguida e volta atrás se ela recusar. */
+async function registrar(p, msg, volta = true) {
+  const d = dia(D, diaSel);
+  const antes = { ...d };
+  const marcas = { ...estadoDe(D).marcas[diaSel] };
+  const meta = { agua: estadoDe(D).rotina.metaAgua, proteina: planoDoMes(D, diaSel).proteina, passos: d.metaPassos };
+  const payload = { ...p, data: diaSel, op: crypto.randomUUID() };
+  D.estado ||= {};
+  api.aplicarNoDia(d, payload);
+  api.aplicarMarcas(D.estado, payload);
+  mudancas++;
+  pendentes++;
+  api.setCache(D);
+  render();
+  vibrar();
+  if (volta) {
+    const campos = [...Object.keys(p.somar || {}), ...Object.keys(p.definir || {})];
+    const somar = {}, definir = {};
+    campos.forEach((c) => { if (c in (p.somar || {})) somar[c] = Math.round(((antes[c] || 0) - d[c]) * 100) / 100; else definir[c] = antes[c]; });
+    desfazer = { data: diaSel, p: { somar, definir, desmarca: Object.keys(p.marca || {}).filter((k) => !(k in marcas)) } };
+    if (msg) toast(`${esc(msg)} <button data-act="desfazer">Desfazer</button>`);
+  } else if (msg) toast(esc(msg));
+  if (volta && (p.marca?.fechar !== undefined || Object.entries(meta).some(([c, m]) => (antes[c] || 0) < m && (d[c] || 0) >= m))) festejar();
+  try {
+    const r = await api.call('addDay', payload);
+    if (r.naFila) toast('Sem internet: guardei e envio depois.');
+    else if (pendentes === 1) { Object.assign(d, r); api.setCache(D); }
+  } catch (e) {
+    Object.assign(d, antes);
+    if (D.estado.marcas) D.estado.marcas[payload.data] = marcas;
+    api.setCache(D);
+    if (/Ação desconhecida/.test(e.message)) e = new Error('A planilha está com o Code.gs antigo. Cole o novo e publique uma nova versão.');
+    mostrarErro(e);
+  } finally {
+    pendentes--;
+  }
+  if (!pendentes && !sujo && !document.querySelector('dialog[open]')) render();
+}
+
+const marcaDe = (id) => ({ [id]: agoraMin() });
+
+function somarRefeicao(tipo, kcal, proteina, nome) {
+  fecharFolha();
+  return registrar({ somar: { kcal, proteina }, marca: marcaDe(tipo), ...(nome ? { usou: nome } : {}) }, `${nome || REFEICOES[tipo]}: ${kcal} kcal.`);
+}
+
+async function mudarRotina(mudar, msg) {
+  const antes = D.estado?.rotina;
+  const rotina = structuredClone(estadoDe(D).rotina);
+  mudar(rotina);
+  D.estado = { ...D.estado, rotina };
+  mudancas++;
+  pendentes++;
+  api.setCache(D);
+  render();
+  try {
+    await api.call('salvarRotina', { rotina });
+    if (msg) toast(msg);
+  } catch (e) {
+    D.estado.rotina = antes;
+    api.setCache(D);
+    render();
+    throw /Ação desconhecida/.test(e.message) ? new Error('A planilha está com o Code.gs antigo. Cole o novo e publique uma nova versão.') : e;
+  } finally {
+    pendentes--;
+  }
 }
 
 function cardFds(data) {
@@ -204,18 +386,14 @@ function cardFds(data) {
       <label class="largo">Outro item<select data-fds-sel>${f.cfg.tabela.map((t) => `<option value="${esc(t.item)}">${esc(t.item)} (${esc(t.porcao)}, ${t.kcal} kcal)</option>`).join('')}</select></label>
       <button type="button" class="btn sec largo" data-act="fds-add-sel">Somar no dia</button>
     </div>
-    <p class="muted">Soma nas calorias e nas doses do dia e já salva. Errou? Corrija os números no formulário acima. <a href="#/ajuda/bebida">Regras</a></p>
+    <p class="muted">Soma nas calorias e nas doses do dia e já salva.  <a href="#/ajuda/bebida">Regras</a></p>
   </section>`;
 }
 
 async function somarFds(nome) {
-  const f = fimDeSemana(D, diaSel);
-  const t = f.cfg.tabela.find((x) => x.item === nome);
-  const form = $('form[data-form="dia"]');
-  if (!t || !form) return;
-  form.kcal.value = val((toNum(form.kcal.value) || 0) + t.kcal);
-  if (t.doses) form.doses.value = val(Math.round(((toNum(form.doses.value) || 0) + t.doses) * 10) / 10);
-  await salvarDia(form, `+ ${t.item}: ${t.kcal} kcal${t.doses ? `, ${String(t.doses).replace('.', ',')} dose` : ''}.${t.troca ? ' Troca mais leve: ' + t.troca + '.' : ''}`);
+  const t = fimDeSemana(D, diaSel).cfg.tabela.find((x) => x.item === nome);
+  if (!t) return;
+  await registrar({ somar: { kcal: t.kcal, ...(t.doses ? { doses: t.doses } : {}) } }, `${t.item}: ${t.kcal} kcal.${t.troca ? ` Mais leve: ${t.troca.toLowerCase()}.` : ''}`);
 }
 
 function alertaHtml(a) {
@@ -242,7 +420,9 @@ function viewProgresso() {
     <div class="barra" title="Progresso até a meta do ano"><i style="width:${Math.round(st.progresso * 100)}%"></i></div>
     <p class="muted">${Math.round(st.progresso * 100)}% do caminho até ${num(D.config.metaAno)} kg</p>
     ${grafico(h)}
+    ${previsao(h)}
   </section>
+  ${cardSemana(h)}
   <section class="card">
     <h3>Última semana</h3>
     <div class="kpis">
@@ -273,6 +453,32 @@ function viewProgresso() {
     ${medidasHist()}
     <p class="muted"><a href="#/ajuda/medidas">Como medir</a></p>
   </section>`;
+}
+
+/** Para onde vai o peso no ritmo das últimas 4 semanas. */
+function previsao(h) {
+  const v = D.diario.filter((d) => d.data <= h && d.data > addDays(h, -28) && d.media !== null);
+  if (v.length < 14) return '';
+  const ritmo = (v[0].media - v[v.length - 1].media) / Math.max(1, diffDays(v[v.length - 1].data, v[0].data));
+  if (ritmo * 7 < 0.1) return '<p class="muted">Nas últimas 4 semanas o peso ficou estável. <a href="#/ajuda/travou">O que fazer</a></p>';
+  const prox = D.plano.find((p) => p.meta < v[v.length - 1].media);
+  if (!prox) return '';
+  const quando = addDays(h, Math.ceil((v[v.length - 1].media - prox.meta) / ritmo));
+  return `<p class="previsao">Você perde cerca de <b>${num(ritmo * 7)} kg por semana</b>. Nesse ritmo, chega a ${num(prox.meta)} kg por volta de ${brCurto(quando)}.</p>`;
+}
+
+/** Média de calorias por dia da semana comparada com a meta. */
+function cardSemana(h) {
+  const dias = [1, 2, 3, 4, 5, 6, 0].map((w) => {
+    const v = D.diario.filter((d) => d.data < h && d.data >= addDays(h, -56) && d.kcal !== null && d.metaKcal && parse(d.data).getDay() === w);
+    return { w, n: v.length, dif: v.length ? v.reduce((s, d) => s + d.kcal - d.metaKcal, 0) / v.length : 0 };
+  });
+  if (dias.filter((x) => x.n >= 2).length < 5) return '';
+  const max = Math.max(200, ...dias.map((x) => Math.abs(x.dif)));
+  const dd = diaDificil(D, h);
+  return `<section class="card"><h3>Como vai cada dia da semana</h3>
+    <div class="dias7">${dias.map((x) => `<div><b class="${x.dif > 0 ? 'cima' : 'baixo'}"><i style="height:${Math.max(4, Math.round((Math.abs(x.dif) / max) * 46))}px"></i></b><span>${['dom', 'seg', 'ter', 'qua', 'qui', 'sex', 'sáb'][x.w]}</span><small>${x.dif > 0 ? '+' : '−'}${int(Math.abs(x.dif))}</small></div>`).join('')}</div>
+    <p class="muted">Calorias acima (+) ou abaixo (−) da meta, em média, nas últimas 8 semanas.${dd ? ` O app vai te chamar mais cedo ${dd.w === 0 || dd.w === 6 ? 'no' : 'na'} ${dd.nome}, seu dia mais difícil.` : ''}</p></section>`;
 }
 
 function medidaAtual(h) {
@@ -310,7 +516,7 @@ function grafico(h) {
     <g class="grade">${ticks}</g><g class="eixo">${meses}</g>
     <polyline class="meta" points="${linha('metaPeso')}"/>
     <g class="pts">${pontos}</g>
-    <polyline class="media" points="${linha('media')}"/>
+    <polyline class="media" pathLength="1" points="${linha('media')}"/>
   </svg>
   <p class="legenda"><span class="l-media"></span> Média 7 dias <span class="l-meta"></span> Meta <span class="l-pts"></span> Pesagem</p>`;
 }
@@ -507,6 +713,9 @@ async function verFoto(id, row) {
 
 function viewMais() {
   return `<section class="card"><h2>Mais</h2><ul class="menu">
+    <li><a href="#/alimentos">Tabela de alimentos</a></li>
+    <li><a href="#/alimentos/prato">Montar e comparar pratos</a></li>
+    <li><a href="#/rotina">Meu dia e avisos</a></li>
     <li><a href="#/desafios">Desafios da semana e do mês</a></li>
     <li><a href="#/plano">Plano do ano</a></li>
     <li><a href="#/ajuda">Ajuda e regras: o que fazer quando algo sai do plano</a></li>
@@ -544,20 +753,154 @@ function viewAjuda(id) {
     </ul></section>`).join('')}`;
 }
 
+/* ---------- Alimentos e pratos ---------- */
+
+function viewAlimentos(arg) {
+  diaSel ||= diaPadrao();
+  const [qual, tipo] = arg.split('/');
+  if (qual !== 'prato') return P.viewTabela(D);
+  if (REFEICOES[tipo]) refeicaoPrato = tipo;
+  refeicaoPrato ||= refeicaoDaVez();
+  return P.viewPrato(D, estadoDe(D), diaPadrao(), refeicaoPrato, podeSomar());
+}
+
+function podeSomar() {
+  return hojeApp() >= START && hojeApp() <= FIM;
+}
+
+function mudarPrato(mudar) {
+  const r = P.rascunho();
+  mudar(r, r.p[r.i]);
+  P.guardar(r);
+  vibrar(6);
+  render();
+}
+
+function porNoPrato(nome, g) {
+  mudarPrato((r, p) => {
+    const ja = p.find((x) => x[0] === nome);
+    if (ja) ja[1] = Math.round((ja[1] + g) * 10) / 10; else p.push([nome, g]);
+  });
+}
+
+/** Guarda alimento ou prato na planilha, mostrando na hora e voltando atrás se ela recusar. */
+async function guardarLista(campo, acao, payload, msg) {
+  const antes = D[campo];
+  D[campo] = acao.startsWith('salvar') ? api.comNome(antes, payload) : api.semNome(antes, payload.nome);
+  mudancas++;
+  pendentes++;
+  api.setCache(D);
+  render();
+  try {
+    const r = await api.call(acao, payload);
+    toast(r.naFila ? 'Sem internet: guardei e envio depois.' : esc(msg));
+  } catch (e) {
+    D[campo] = antes;
+    api.setCache(D);
+    render();
+    throw /Ação desconhecida/.test(e.message) ? new Error('A planilha está com o Code.gs antigo. Cole o novo e publique uma nova versão.') : e;
+  } finally {
+    pendentes--;
+  }
+}
+
+/** Vários itens ou um só entram no dia como uma refeição. */
+function somarItens(tipo, itens, nome) {
+  if (!podeSomar()) throw new Error('O diário começa em 01/01/2027.');
+  diaSel = hojeApp();
+  const t = totalPrato(D, itens);
+  return somarRefeicao(tipo, Math.round(t.kcal), Math.round(t.proteina), nome);
+}
+
+// Busca, filtros e a quantidade da folha respondem enquanto a pessoa digita
+document.addEventListener('input', (e) => {
+  const x = e.target;
+  if (x.dataset.busca) {
+    P.filtro.texto = x.value;
+    P.filtro.mais = 0;
+    $('#lista-alim').innerHTML = P.linhas(D, x.dataset.busca === 'prato');
+  } else if (x.form?.dataset.form === 'r-alimento') {
+    const f = x.form;
+    if (x.name === 'faixa') f.g.value = x.value; else f.faixa.value = toNum(x.value) || 0;
+    $('#nutri').innerHTML = P.quadro(acharAlimento(D, f.dataset.nome), Math.max(0, toNum(f.g.value) || 0));
+  }
+});
+document.addEventListener('change', (e) => {
+  if (e.target.dataset.ordem !== undefined) { P.filtro.ordem = e.target.value; P.filtro.mais = 0; render(); }
+  if (e.target.dataset.refeicao !== undefined) {
+    refeicaoPrato = e.target.value;
+    history.replaceState(null, '', '#/alimentos/prato');
+    telaAtual = 'alimentos/prato';
+    render();
+  }
+});
+
+/* ---------- Meu dia e avisos ---------- */
+
+const AVISOS = {
+  peso: 'Pesar de manhã', refeicoes: 'Refeições', agua: 'Água', treino: 'Treino', fechar: 'Fechar o dia',
+  sono: 'Hora de dormir', fds: 'Fim de semana e dias difíceis', desafio: 'Desafios e medidas',
+};
+
+function viewRotina() {
+  const E = estadoDe(D), r = E.rotina, h = diaPadrao();
+  const aprendidos = ['peso', ...Object.keys(REFEICOES)].map((id) => [id, habito(E, id, h)]).filter(([, m]) => m !== null);
+  const lista = avisosDoDia(D, E, h);
+  const hora = (id, nome) => `<label>${nome}<input type="time" name="${id}" value="${r[id]}" required></label>`;
+  return `<section class="card"><a href="#/mais">← Mais</a><h2>Avisos</h2><div id="avisos-estado"><p class="muted">Verificando este aparelho…</p></div></section>
+  <section class="card"><h2>Meu dia</h2>
+    <form data-form="rotina" class="grade">
+      ${hora('acordar', 'Acordo')}${hora('dormir', 'Durmo')}${hora('cafe', 'Café da manhã')}${hora('almoco', 'Almoço')}${hora('lanche', 'Lanche')}${hora('jantar', 'Jantar')}
+      <fieldset class="largo"><legend>Dias de treino ou caminhada</legend><div class="chips dias">${['D', 'S', 'T', 'Q', 'Q', 'S', 'S'].map((x, i) => `<label><input type="checkbox" name="diasTreino" value="${i}" ${r.diasTreino.includes(i) ? 'checked' : ''} aria-label="${['domingo', 'segunda', 'terça', 'quarta', 'quinta', 'sexta', 'sábado'][i]}"><span>${x}</span></label>`).join('')}</div></fieldset>
+      ${hora('treino', 'Horário do treino')}
+      <label>Água por dia (litros)<input name="metaAgua" inputmode="decimal" value="${val(r.metaAgua)}"></label>
+      <label class="largo">No fim de semana, acordo mais tarde<select name="atrasoFds">${[0, 30, 60, 90, 120, 180].map((m) => `<option value="${m}" ${Number(r.atrasoFds) === m ? 'selected' : ''}>${m ? `${num(m / 60, m % 60 ? 1 : 0)} h` : 'Não, mesmo horário'}</option>`).join('')}</select></label>
+      <label class="check largo"><input type="checkbox" name="aprender" ${r.aprender ? 'checked' : ''}> Ajustar os horários pelo que eu costumo fazer</label>
+      ${aprendidos.length ? `<p class="muted largo">Já aprendi: ${aprendidos.map(([id, m]) => `${id === 'peso' ? 'pesagem' : REFEICOES[id].toLowerCase()} às ${relogio(m)}`).join(', ')}.</p>` : '<p class="muted largo">Depois de 4 registros de cada refeição, os avisos passam a seguir o seu horário real.</p>'}
+      <fieldset class="largo"><legend>Quero ser avisado sobre</legend>${Object.entries(AVISOS).map(([id, n]) => `<label class="check"><input type="checkbox" name="av-${id}" ${r.avisos[id] ? 'checked' : ''}> ${n}</label>`).join('')}</fieldset>
+      <button class="btn largo">Salvar meu dia</button>
+    </form></section>
+  <section class="card"><h3>${h === hojeApp() ? 'Avisos que ainda valem hoje' : `Avisos de ${br(h)}`}</h3>
+    ${lista.length ? `<ul class="previa">${lista.map((a) => `<li><time>${relogio(a.hora)}</time><div><b>${esc(a.titulo)}</b><p class="muted">${esc(a.corpo)}</p></div></li>`).join('')}</ul>` : '<p class="muted">Nenhum. Tudo feito ou desligado.</p>'}
+    <p class="muted">O que você já registrou não vira aviso. Cada um pode chegar até 15 minutos depois da hora.</p></section>`;
+}
+
+async function verAvisos() {
+  situacaoAvisos = await avisos.situacao();
+  const el = $('#avisos-estado');
+  if (!el) return;
+  el.innerHTML = {
+    ligado: '<p>Os avisos estão ligados neste aparelho.</p><div class="acoes"><button class="btn sec" data-act="testar-avisos">Mandar um aviso de teste</button><button class="btn sec" data-act="desligar-avisos">Desligar</button></div>',
+    desligado: '<p>O app te chama na hora de pesar, comer, beber água, treinar e fechar o dia.</p><button class="btn" data-act="ligar-avisos">Ligar avisos</button>',
+    servidor: '<p>Os avisos funcionam depois que a planilha estiver conectada pela Vercel.</p><a href="#/ajuda/avisos">Como conectar</a>',
+    instalar: '<p>No iPhone, instale o app primeiro: no Safari, toque em Compartilhar e em Adicionar à Tela de Início. Depois abra por lá.</p>',
+    navegador: '<p>Este navegador não recebe avisos. Use o Chrome no Android ou instale o app.</p>',
+    vapid: '<p>Faltam as chaves VAPID_PUBLIC_KEY e VAPID_PRIVATE_KEY na Vercel.</p><a href="#/ajuda/avisos">Como criar</a>',
+    internet: '<p>Conecte à internet para ligar ou desligar os avisos.</p>',
+    bloqueado: '<p>Os avisos estão bloqueados. Libere nas configurações do celular, em Notificações, e volte aqui.</p>',
+  }[situacaoAvisos];
+}
+
 function viewConfig() {
   const c = api.getCfg();
   const o = D?.orcamento || { mensal: '', tolerancia: 0.1 };
-  return `<section class="card"><h2>Conectar a planilha</h2>
-    <p class="muted">${api.isDemo() ? 'Agora o app está em <b>modo demonstração</b>, com dados de exemplo salvos só neste aparelho.' : 'Conectado à planilha.'}</p>
+  const S = api.sessao, m = api.modo();
+  const conexao = m === 'servidor'
+    ? `<section class="card"><h2>Planilha</h2><p>Conectada pela Vercel. As chaves ficam no servidor, não neste aparelho.</p>
+        <div class="acoes"><button class="btn sec" data-act="testar">Testar conexão</button><button class="btn sec" data-act="sair">Sair deste aparelho</button></div></section>`
+    : `<section class="card"><h2>Conectar a planilha</h2>
+    <p>${m === 'demo' ? 'Você está vendo dados de exemplo.' : 'Conectado só neste aparelho.'} Para conectar em todos os aparelhos e ligar os avisos, crie as variáveis de ambiente na Vercel. <a href="#/ajuda/avisos">Como fazer</a></p>
+    ${S.faltando.length ? `<p class="regra">Faltam na Vercel: ${S.faltando.map(esc).join(', ')}</p>` : ''}
+    <details ${c.url ? 'open' : ''}><summary>Conectar só este aparelho, sem avisos</summary>
     <form data-form="conexao" class="grade">
       <label class="largo">URL do Apps Script (termina em /exec)<input name="url" value="${esc(c.url || '')}" placeholder="https://script.google.com/macros/s/…/exec"></label>
-      <label class="largo">Token<input name="token" value="${esc(c.token || '')}" autocomplete="off"></label>
+      <label class="largo">Token<input name="token" type="password" value="${esc(c.token || '')}" autocomplete="off"></label>
       <label class="largo">Link da planilha (opcional)<input name="planilha" value="${esc(c.planilha || '')}" placeholder="https://docs.google.com/spreadsheets/…"></label>
       <button class="btn largo">Testar e salvar</button>
-      ${c.url ? '<button class="btn sec largo" type="button" data-act="desconectar">Voltar ao modo demonstração</button>' : ''}
-    </form>
-    <p class="muted"><a href="#/ajuda/url-erro">Onde acho a URL?</a> · <a href="#/ajuda/token">Onde acho o token?</a></p>
-  </section>
+      ${c.url ? '<button class="btn sec largo" type="button" data-act="desconectar">Voltar aos dados de exemplo</button>' : ''}
+    </form></details>
+  </section>`;
+  return `${conexao}
   ${D ? `<section class="card"><h3>Orçamento do mercado</h3>
     <form data-form="orcamento" class="grade">
       <label>Por mês (R$)<input name="mensal" inputmode="decimal" value="${val(o.mensal)}"></label>
@@ -598,19 +941,140 @@ function resumoClaude() {
 
 /* ---------- Eventos ---------- */
 
-app.addEventListener('click', async (e) => {
+document.addEventListener('click', async (e) => {
   const el = e.target.closest('[data-act]');
   if (!el || el.tagName === 'INPUT' && el.type !== 'checkbox') return;
   const act = el.dataset.act;
   try {
-    if (act === 'dia') {
+    if (act === 'fazer') fazer(el.dataset.id);
+    else if (act === 'fechar-folha') fecharFolha();
+    else if (act === 'copo') {
+      const tem = dia(D, diaSel).agua || 0, i = Number(el.dataset.i);
+      const alvo = (Math.floor(tem / 0.5 + 0.01) === i + 1 ? i : i + 1) * 0.5;
+      const n = Math.round((alvo - tem) * 100) / 100;
+      await registrar({ somar: { agua: n } }, n > 0 ? 'Água registrada.' : 'Copo retirado.');
+    } else if (act === 'desfazer') {
+      const x = desfazer;
+      desfazer = null;
+      el.closest('.toast')?.remove();
+      if (x && x.data === diaSel) await registrar(x.p, 'Desfeito.', false);
+    } else if (act === 'modo') {
+      const id = el.dataset.id;
+      vibrar();
+      await mudarRotina((r) => { r.modo = { data: hojeApp(), id }; }, `Dia ${MODOS[id].nome.toLowerCase()}. Avisos ajustados.`);
+    } else if (act === 'passo') {
+      const inp = el.parentElement.querySelector('input'), casas = Number(el.dataset.casas);
+      const base = toNum(inp.value) ?? (inp.name === 'sono' ? 7 : 0);
+      inp.value = Math.max(0, base + Number(el.dataset.n)).toFixed(casas).replace('.', ',');
+      vibrar(5);
+    } else if (act === 'tipo-refeicao') {
+      folha(H.folhaRefeicao(D, estadoDe(D), diaSel, el.dataset.id));
+    } else if (act === 'r-refeicao') {
+      await somarRefeicao(el.dataset.tipo, Number(el.dataset.kcal), Number(el.dataset.prot), el.dataset.nome);
+    } else if (act === 'ir-prato') {
+      fecharFolha();
+    } else if (act === 'alim-abrir') {
+      folha(P.folhaAlimento(D, el.dataset.nome, podeSomar()));
+    } else if (act === 'alim-grupo') {
+      P.filtro.grupo = el.dataset.id;
+      P.filtro.mais = 0;
+      render();
+    } else if (act === 'alim-mais') {
+      P.filtro.mais += 40;
+      $('#lista-alim').innerHTML = P.linhas(D, rota().arg.startsWith('prato'));
+    } else if (act === 'alim-novo') {
+      folha(P.folhaNovo());
+    } else if (act === 'alim-medida') {
+      const f = el.closest('form');
+      f.g.value = val(Number(el.dataset.g));
+      f.g.dispatchEvent(new Event('input', { bubbles: true }));
+      vibrar(5);
+    } else if (act === 'alim-apagar') {
+      if (!confirm(`Apagar ${el.dataset.nome} da sua lista?`)) return;
+      fecharFolha();
+      await guardarLista('alimentos', 'removerAlimento', { nome: el.dataset.nome }, 'Alimento apagado.');
+    } else if (act === 'prato-por') {
+      P.filtro.texto = '';
+      porNoPrato(el.dataset.nome, acharAlimento(D, el.dataset.nome).gramas);
+    } else if (act === 'prato-qual') {
+      mudarPrato((r) => { r.i = Number(el.dataset.i); });
+    } else if (act === 'prato-copiar') {
+      mudarPrato((r, p) => {
+        const vago = r.p.findIndex((x) => !x.length);
+        const para = vago >= 0 ? vago : (r.i + 1) % 3;
+        if (vago < 0 && !confirm(`Os três pratos estão em uso. Trocar o prato ${P.LETRAS[para]}?`)) return;
+        r.p[para] = structuredClone(p);
+        r.i = para;
+      });
+    } else if (act === 'prato-limpar') {
+      mudarPrato((r) => { r.p[r.i] = []; });
+    } else if (act === 'prato-mudar') {
+      mudarPrato((r, p) => {
+        const i = Number(el.dataset.i), m = acharAlimento(D, p[i][0])?.gramas || p[i][1];
+        const g = Math.round((p[i][1] + Number(el.dataset.n) * (m >= 50 ? m / 2 : m)) * 10) / 10;
+        if (g > 0) p[i][1] = g; else p.splice(i, 1);
+      });
+    } else if (act === 'prato-ajustar') {
+      mudarPrato((r, p) => { if (Number(el.dataset.g) > 0) p[el.dataset.i][1] = Number(el.dataset.g); else p.splice(Number(el.dataset.i), 1); });
+    } else if (act === 'prato-item') {
+      const r = P.rascunho(), [nome, g] = r.p[r.i][Number(el.dataset.i)];
+      if (!acharAlimento(D, nome)) return;
+      folha(P.folhaAlimento(D, nome, false, g));
+      const b = document.querySelector('dialog [data-destino]');
+      b.dataset.item = el.dataset.i;
+      b.textContent = 'Mudar quantidade';
+    } else if (act === 'prato-somar') {
+      const r = P.rascunho();
+      await somarItens(el.dataset.tipo, r.p[r.i]);
+    } else if (act === 'prato-salvar') {
+      const r = P.rascunho();
+      folha(P.folhaSalvar(r.p[r.i].slice(0, 2).map((x) => x[0]).join(' com ').slice(0, 60)));
+    } else if (act === 'prato-abrir') {
+      const p = D.pratos.find((x) => x.nome === el.dataset.nome);
+      mudarPrato((r) => {
+        const vago = r.p[r.i].length ? r.p.findIndex((x) => !x.length) : r.i;
+        if (vago < 0 && !confirm(`Trocar o que está no prato ${P.LETRAS[r.i]}?`)) return;
+        if (vago >= 0) r.i = vago;
+        r.p[r.i] = structuredClone(p.itens);
+      });
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    } else if (act === 'prato-apagar') {
+      if (!confirm(`Apagar o prato ${el.dataset.nome}?`)) return;
+      await guardarLista('pratos', 'removerPrato', { nome: el.dataset.nome }, 'Prato apagado.');
+    } else if (act === 'r-pulei') {
+      fecharFolha();
+      await registrar({ marca: marcaDe(el.dataset.tipo) }, 'Tudo bem. Coma proteína na próxima.');
+    } else if (act === 'r-treino') {
+      fecharFolha();
+      await registrar({ definir: { treino: el.dataset.v } }, `${el.dataset.v} registrado.`);
+    } else if (act === 'ligar-avisos') {
+      el.disabled = true;
+      try { await avisos.ligar(); festejar(); toast('Avisos ligados.'); } finally { await verAvisos(); }
+    } else if (act === 'desligar-avisos') {
+      await avisos.desligar();
+      await verAvisos();
+    } else if (act === 'testar-avisos') {
+      await avisos.testar();
+      toast('Aviso enviado. Deve chegar em segundos.');
+    } else if (act === 'testar') {
+      const r = await api.call('ping');
+      toast(`Funcionando. Hora da planilha: ${esc(r.hora)}.`);
+    } else if (act === 'sair') {
+      if (api.outbox().length && !confirm('Há registros esperando envio. Sair mesmo assim? Eles serão enviados quando você entrar de novo.')) return;
+      await avisos.desligar().catch(() => {});
+      await api.sair();
+      api.clearCache();
+      fotoCache.clear();
+      D = null;
+      render();
+    } else if (act === 'dia') {
       const novo = addDays(diaSel, Number(el.dataset.n));
-      if (novo >= START && novo <= FIM) { diaSel = novo; render(); }
+      if (novo >= START && novo <= FIM) { diaSel = novo; formAberto = true; sujo = false; render(); }
     } else if (act === 'desafio') {
       await api.call('setChallenge', { row: Number(el.dataset.row), feito: el.checked });
       D.desafios.find((x) => x.row === Number(el.dataset.row)).feito = el.checked;
       api.setCache(D);
-      if (el.checked) toast('Desafio cumprido!');
+      if (el.checked) { festejar(); toast('Desafio cumprido!'); }
     } else if (act === 'desafio-mes') {
       await api.call('setMonthChallenge', { mes: Number(el.dataset.mes), feito: el.checked });
       D.plano[Number(el.dataset.mes) - 1].desafioFeito = el.checked;
@@ -654,17 +1118,84 @@ app.addEventListener('click', async (e) => {
   }
 });
 
+// Marcos do céu também funcionam pelo teclado
+document.addEventListener('keydown', (e) => {
+  const g = e.target.closest?.('g[data-act]');
+  if (g && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); fazer(g.dataset.id); }
+});
+document.addEventListener('toggle', (e) => { if (e.target.dataset?.guarda === 'form') formAberto = e.target.open; }, true);
+
 app.addEventListener('input', (e) => {
+  if (e.target.form) { sujo = true; e.target.dataset.sujo = '1'; }
   if (e.target.closest('form[data-form="compra"]')) atualizarAnalise();
 });
 
-app.addEventListener('submit', async (e) => {
+document.addEventListener('submit', async (e) => {
   e.preventDefault();
   const f = e.target;
   const tipo = f.dataset.form;
   const btn = f.querySelector('button:not([type="button"])');
   if (btn) btn.disabled = true;
+  const daTela = app.contains(f);
+  if (daTela) sujo = false;
   try {
+    if (tipo === 'entrar') {
+      await api.entrar(f.senha.value);
+      D = null;
+      telaAtual = null;
+      render();
+      await atualizar(true);
+    }
+    if (tipo === 'rotina') await salvarRotina(f);
+    if (tipo === 'r-outra') {
+      const kcal = toNum(f.kcal.value);
+      if (!(kcal > 0)) throw new Error('Informe as calorias.');
+      await somarRefeicao(f.dataset.tipo, kcal, toNum(f.proteina.value) || 0);
+    }
+    if (tipo === 'r-alimento') {
+      const g = toNum(f.g.value), b = e.submitter || f.querySelector('[data-destino]');
+      if (!(g > 0 && g <= 3000)) throw new Error('Informe a quantidade em gramas.');
+      fecharFolha();
+      if (b.dataset.item !== undefined) mudarPrato((r, p) => { p[b.dataset.item][1] = g; });
+      else if (b.dataset.destino === 'dia') await somarItens(refeicaoDaVez(), [[f.dataset.nome, g]]);
+      else {
+        porNoPrato(f.dataset.nome, g);
+        toast(`${esc(f.dataset.nome)} no prato ${P.LETRAS[P.rascunho().i]}. <a href="#/alimentos/prato">Ver prato</a>`);
+      }
+    }
+    if (tipo === 'r-novo-alimento') {
+      const porcao = toNum(f.gramas.value), v = {};
+      ['kcal', 'proteina', 'carbo', 'gordura', 'fibra'].forEach((c) => { v[c] = toNum(f[c].value) || 0; });
+      if (!(porcao > 0)) throw new Error('Informe o tamanho da porção.');
+      if (toNum(f.kcal.value) === null) throw new Error('Informe as calorias.');
+      if (v.proteina + v.carbo + v.gordura > porcao * 1.05) throw new Error('Os nutrientes somam mais que a porção. Confira os números.');
+      const nome = f.nome.value.replace(/[;\n]/g, ' ').replace(/^[=+\-@\s]+/, '').trim();
+      if (!nome) throw new Error('Informe o nome.');
+      const novo = { nome, grupo: f.grupo.value, medida: f.medida.value.trim(), gramas: porcao, ...porCem(porcao, v) };
+      fecharFolha();
+      P.filtro.texto = '';
+      await guardarLista('alimentos', 'salvarAlimento', novo, `${nome} cadastrado.`);
+    }
+    if (tipo === 'r-salvar-prato') {
+      const r = P.rascunho(), itens = r.p[r.i], t = totalPrato(D, itens);
+      const nome = f.nome.value.replace(/[;\n]/g, ' ').replace(/^[=+\-@\s]+/, '').trim();
+      if (!nome) throw new Error('Informe o nome.');
+      fecharFolha();
+      await guardarLista('pratos', 'salvarPrato', { nome, itens, kcal: Math.round(t.kcal), proteina: Math.round(t.proteina) }, 'Prato salvo.');
+    }
+    if (tipo === 'r-peso') await registrarPeso(f);
+    if (tipo === 'r-passos') {
+      const passos = toNum(f.passos.value);
+      if (passos === null) throw new Error('Informe os passos.');
+      fecharFolha();
+      await registrar({ definir: { passos } }, 'Passos salvos.');
+    }
+    if (tipo === 'r-fechar') {
+      const definir = { plano: f.plano.checked };
+      ['passos', 'kcal'].forEach((c) => { if (toNum(f[c].value) !== null) definir[c] = toNum(f[c].value); });
+      fecharFolha();
+      await registrar({ definir, marca: marcaDe('fechar') }, 'Dia fechado. Bom descanso.');
+    }
     if (tipo === 'dia') await salvarDia(f);
     if (tipo === 'compra') await salvarCompra(f);
     if (tipo === 'foto') await enviarFoto(f);
@@ -672,23 +1203,55 @@ app.addEventListener('submit', async (e) => {
     if (tipo === 'conexao') await salvarConexao(f);
     if (tipo === 'orcamento') await salvarOrcamento(f);
   } catch (err) {
+    if (daTela) sujo = true;
     mostrarErro(err);
   } finally {
     if (btn) btn.disabled = false;
   }
 });
 
-async function salvarDia(f, msg = null) {
+function conferirPeso(peso) {
+  if (peso !== null && !(peso >= 40 && peso <= 250)) throw new Error('Peso fora do normal. Confira o número (use vírgula: 117,4).');
+}
+
+async function registrarPeso(f) {
+  const peso = toNum(f.peso.value), sono = toNum(f.sono.value);
+  if (peso === null) throw new Error('Informe o peso.');
+  conferirPeso(peso);
+  fecharFolha();
+  const envio = registrar({ definir: { peso, ...(sono !== null ? { sono } : {}) }, marca: marcaDe('peso') }, 'Peso salvo.');
+  if (sono !== null && sono < 6) toast('Noite curta. Quer um dia mais leve? <button data-act="modo" data-id="cansado">Usar dia cansado</button>');
+  await envio;
+}
+
+async function salvarRotina(f) {
+  await mudarRotina((r) => {
+    ['acordar', 'cafe', 'almoco', 'lanche', 'treino', 'jantar', 'dormir'].forEach((c) => { if (minutos(f[c].value) !== null) r[c] = f[c].value; });
+    r.diasTreino = [...f.querySelectorAll('[name=diasTreino]:checked')].map((x) => Number(x.value));
+    r.metaAgua = Math.max(1, Math.min(5, toNum(f.metaAgua.value) || 2.5));
+    r.atrasoFds = Number(f.atrasoFds.value);
+    r.aprender = f.aprender.checked;
+    Object.keys(AVISOS).forEach((id) => { r.avisos[id] = f[`av-${id}`].checked; });
+  }, 'Seu dia foi salvo.');
+}
+
+async function salvarDia(f) {
   const payload = {
     data: diaSel, peso: toNum(f.peso.value), kcal: toNum(f.kcal.value), proteina: toNum(f.proteina.value),
     passos: toNum(f.passos.value), treino: f.treino.value, agua: toNum(f.agua.value), sono: toNum(f.sono.value),
     plano: f.plano.checked, obs: f.obs.value.trim(), doses: toNum(f.doses.value),
   };
-  if (payload.peso !== null && (payload.peso < 40 || payload.peso > 250)) throw new Error('Peso fora do normal. Confira o número (use vírgula: 117,4).');
+  conferirPeso(payload.peso);
+  if (diaSel === hojeApp() && payload.peso !== null && dia(D, diaSel).peso === null) payload.marca = marcaDe('peso');
   const r = await api.call('saveDay', payload);
-  Object.assign(dia(D, diaSel), payload, r.naFila ? {} : { media: r.media });
+  sujo = false;
+  mudancas++;
+  const { marca, ...campos } = payload;
+  D.estado ||= {};
+  api.aplicarMarcas(D.estado, { data: diaSel, marca });
+  Object.assign(dia(D, diaSel), campos, r.naFila ? {} : { media: r.media });
   api.setCache(D);
-  toast(r.naFila ? 'Sem internet: salvo na fila.' : msg || `Dia salvo.${r.media ? ' Média: ' + num(r.media) + ' kg' : ''}`);
+  toast(r.naFila ? 'Sem internet: salvo na fila.' : `Dia salvo.${r.media ? ' Média: ' + num(r.media) + ' kg' : ''}`);
   render();
   if (!r.naFila) atualizar(true);
 }
@@ -759,4 +1322,12 @@ if ('serviceWorker' in navigator) {
 }
 
 render();
-atualizar(true);
+(async () => {
+  if (await api.verSessao()) { // saiu dos dados de exemplo (ou voltou para eles): não misturar
+    api.clearCache();
+    D = null;
+    diaSel = null;
+  }
+  await atualizar(true);
+  if (D) avisos.manterEmDia(ymd()).catch(() => {});
+})();

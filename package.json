@@ -1,0 +1,17 @@
+{
+  "name": "plano-2027",
+  "version": "2.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "dev": "node dev-server.mjs",
+    "chaves": "web-push generate-vapid-keys",
+    "test": "node --test testes/*.test.js"
+  },
+  "dependencies": {
+    "web-push": "^3.6.7"
+  }
+}

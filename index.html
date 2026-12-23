@@ -12,6 +12,7 @@
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="icon" href="/icons/icon-192.png" type="image/png">
   <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
+  <link rel="preload" href="/fonts/bricolage.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="/css/app.css">
 </head>
 <body>
@@ -20,13 +21,13 @@
     <a href="#/ajuda" class="topo-ajuda" aria-label="Ajuda">?</a>
   </header>
   <div id="status" class="status" hidden></div>
-  <main id="app" aria-live="polite"></main>
+  <main id="app"></main>
   <nav aria-label="Navegação principal">
-    <a href="#/hoje"><span>●</span>Hoje</a>
-    <a href="#/progresso"><span>▲</span>Progresso</a>
-    <a href="#/mercado"><span>$</span>Mercado</a>
-    <a href="#/fotos"><span>◉</span>Fotos</a>
-    <a href="#/mais"><span>≡</span>Mais</a>
+    <a href="#/hoje"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 18h18M6 18a6 6 0 0 1 12 0M12 5v3M4.5 9.5l2 1.7M19.5 9.5l-2 1.7"/></svg>Hoje</a>
+    <a href="#/progresso"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7l6 6 4-3 8 8M21 13v5h-5"/></svg>Progresso</a>
+    <a href="#/mercado"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9h18l-2 11H5L3 9ZM8 9l3-5M16 9l-3-5"/></svg>Mercado</a>
+    <a href="#/fotos"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 8h4l2-3h6l2 3h4v11H3V8Z"/><circle cx="12" cy="13" r="3.5"/></svg>Fotos</a>
+    <a href="#/mais"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>Mais</a>
   </nav>
   <script type="module" src="/js/app.js"></script>
 </body>

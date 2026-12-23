@@ -251,13 +251,26 @@ export const AJUDA = {
       'Ainda com erro? Copie a mensagem e mande para o Claude.',
     ],
   },
+  avisos: {
+    grupo: 'app', titulo: 'Conectar pela Vercel e ligar os avisos',
+    regra: 'As chaves ficam nas variáveis de ambiente da Vercel. No celular você só digita a sua senha.',
+    passos: [
+      'Na planilha, em Extensões > Apps Script, cole o Code.gs novo, rode "testarInstalacao" uma vez e autorize.',
+      'Em Implantar > Gerenciar implantações, edite e escolha Nova versão.',
+      'Na Vercel, em Settings > Environment Variables, crie SHEETS_URL, SHEETS_TOKEN, APP_SENHA, VAPID_PUBLIC_KEY e VAPID_PRIVATE_KEY.',
+      'Publique de novo na Vercel. Variável nova só vale depois de publicar.',
+      'Abra o app, digite a senha e vá em Mais > Meu dia e avisos > Ligar avisos.',
+      'No iPhone, os avisos só funcionam com o app instalado na Tela de Início.',
+      'Avisos pararam? Veja em Apps Script > Acionadores se "dispararAvisos" existe e se mostra erro.',
+    ],
+  },
   token: {
     grupo: 'app', titulo: 'Erro "Token inválido"',
-    regra: 'O código no app tem que ser igual ao API_TOKEN do Apps Script.',
+    regra: 'SHEETS_TOKEN na Vercel tem que ser igual ao API_TOKEN do Apps Script.',
     passos: [
       'Na planilha: Extensões > Apps Script > Configurações do projeto (ícone de engrenagem) > Propriedades do script.',
-      'Copie o valor de API_TOKEN e cole em Mais > Configurações no app.',
-      'Se trocou o token, não precisa implantar de novo.',
+      'Copie o valor de API_TOKEN e cole em SHEETS_TOKEN na Vercel. Depois publique de novo.',
+      'No Apps Script não precisa implantar de novo.',
     ],
   },
   'url-erro': {

@@ -120,13 +120,13 @@ export function alertas(D, hoje) {
 
     // Fim de semana: bebida e besteira
     const f = fimDeSemana(D, hoje);
-    if (f.ehFds && f.dosesHoje > f.limiteDia) add('perigo', 'Passou do limite de doses hoje', ` doses; o combinado é até  por dia. Daqui pra frente, só água ou cerveja zero.`, 'bebida');
-    else if (f.ehFds && f.dosesFds > f.limiteFds) add('atencao', 'Fim de semana acima do limite de doses', ` doses desde sexta; o limite é .`, 'bebida');
+    if (f.ehFds && f.dosesHoje > f.limiteDia) add('perigo', 'Passou do limite de doses hoje', `${fmtN(f.dosesHoje)} doses; o combinado é até ${f.limiteDia} por dia. Daqui pra frente, só água ou cerveja zero.`, 'bebida');
+    else if (f.ehFds && f.dosesFds > f.limiteFds) add('atencao', 'Fim de semana acima do limite de doses', `${fmtN(f.dosesFds)} doses desde sexta; o limite é ${f.limiteFds}.`, 'bebida');
     const w = parse(hoje).getDay();
-    if ((w === 1 || w === 2) && f.dosesFds > f.limiteFds) add('atencao', 'O fim de semana passou do combinado', ` doses (limite ). Hoje é dia normal: sem compensar com fome.`, 'fds');
+    if ((w === 1 || w === 2) && f.dosesFds > f.limiteFds) add('atencao', 'O fim de semana passou do combinado', `${fmtN(f.dosesFds)} doses (limite ${f.limiteFds}). Hoje é dia normal: sem compensar com fome.`, 'fds');
     if (w === 1) {
       const seg = dia(D, hoje), sex = dia(D, addDays(hoje, -3));
-      if (seg?.peso && sex?.peso && seg.peso - sex.peso >= 0.8) add('info', 'Peso de segunda subiu', `+ kg desde sexta. É quase tudo água e sal do fim de semana; some em 2 a 3 dias.`, 'fds');
+      if (seg?.peso && sex?.peso && seg.peso - sex.peso >= 0.8) add('info', 'Peso de segunda subiu', `+${fmt(seg.peso - sex.peso)} kg desde sexta. É quase tudo água e sal do fim de semana; some em 2 a 3 dias.`, 'fds');
     }
 
     // Hábitos da última semana

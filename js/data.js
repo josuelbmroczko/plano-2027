@@ -144,3 +144,23 @@ export function ajusteFds(data, fds = FDS) {
   if (w === 0 || w === 6) return fds.extra;
   return 0;
 }
+
+// Igual à aba "Cardápio" (usado na demonstração ou se a planilha não devolver o cardápio)
+export const CARDAPIO = [
+  ['Café da manhã', 'Ovos com pão', '3 ovos mexidos + 1 pão francês + café sem açúcar', 370, 23],
+  ['Café da manhã', 'Iogurte turbinado', '1 iogurte natural + 1 dose de whey + 1 banana + 2 colheres de aveia', 385, 34],
+  ['Café da manhã', 'Sanduíche de queijo e peru', '2 fatias de pão integral + queijo minas + peito de peru + café com leite desnatado', 380, 27],
+  ['Café da manhã', 'Tapioca com ovo', 'Tapioca + 2 ovos mexidos + 1 fatia de queijo minas', 330, 17],
+  ['Almoço ou jantar', 'Prato padrão com frango', 'Arroz, feijão, 150 g de frango grelhado e salada', 550, 55],
+  ['Almoço ou jantar', 'Prato padrão com carne', 'Arroz, feijão, 150 g de patinho ou bife magro e legumes', 620, 62],
+  ['Almoço ou jantar', 'Macarrão com frango', 'Macarrão, molho de tomate, 150 g de frango desfiado e salada', 480, 55],
+  ['Almoço ou jantar', 'Peixe com batata', '180 g de tilápia, 200 g de batata cozida e salada', 400, 50],
+  ['Almoço ou jantar', 'Omelete rápido', '3 ovos + 2 claras + 30 g de queijo + tomate + 1 pão francês', 490, 38],
+  ['Almoço ou jantar', 'Strogonoff leve', '150 g de frango, creme de leite light, molho de tomate e arroz', 480, 51],
+  ['Lanche', 'Iogurte com whey', '1 iogurte natural + 1 dose de whey', 220, 30],
+  ['Lanche', 'Fruta com ovos', '1 fruta + 2 ovos cozidos', 230, 13],
+  ['Lanche', 'Sanduíche de atum', '2 fatias de pão integral + 1 lata de atum + requeijão light', 290, 35],
+  ['Lanche', 'Shake de whey', '1 dose de whey + 200 ml de leite desnatado', 190, 31],
+  ['Lanche', 'Pipoca de panela', '30 g de milho com 1 colher (chá) de óleo', 150, 3],
+  ['Extra', 'Fruta', '1 unidade média', 80, 1],
+].map(([refeicao, opcao, comer, kcal, proteina]) => ({ refeicao, opcao, comer, kcal, proteina }));

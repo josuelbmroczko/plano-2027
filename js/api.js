@@ -1,8 +1,8 @@
 // Fala com a planilha (Apps Script) ou com o modo demonstração.
-import { CONFIG, PLANO, MESES, DESAFIOS, ITENS, START, FDS, ajusteFds } from './data.js';
+import { CARDAPIO, CONFIG, PLANO, MESES, DESAFIOS, ITENS, START, FDS, ajusteFds } from './data.js';
 import { ymd, parse, addDays, daysInMonth } from './util.js';
 
-const K = { cfg: 'p27_cfg', cache: 'p27_cache', outbox: 'p27_outbox', demo: 'p27_demo' };
+const K = { cfg: 'p27_cfg', cache: 'p27_cache', outbox: 'p27_outbox', demo: 'p27_demo', modo: 'p27_modo' };
 
 export class ApiError extends Error {
   constructor(msg, code) {
@@ -17,9 +17,66 @@ export function getCfg() {
 export function setCfg(c) {
   localStorage.setItem(K.cfg, JSON.stringify(c));
 }
-export function isDemo() {
+
+/* ---------- De onde vêm os dados ----------
+   servidor: a Vercel tem as variáveis de ambiente e fala com a planilha (o normal)
+   direto:   URL e token digitados neste aparelho (jeito antigo, ainda funciona)
+   demo:     dados de exemplo */
+
+export const sessao = { configurado: false, logado: false, push: null, faltando: [], planilha: '' };
+
+export function modo() {
+  if (localStorage.getItem(K.modo) === 'servidor') return 'servidor';
   const c = getCfg();
-  return !c.url || !c.token;
+  return c.url && c.token ? 'direto' : 'demo';
+}
+export function isDemo() {
+  return modo() === 'demo';
+}
+export function precisaEntrar() {
+  return sessao.configurado && !sessao.logado;
+}
+
+/** Pergunta ao servidor como ele está. Devolve true se a origem dos dados mudou. */
+export async function verSessao() {
+  const antes = modo();
+  let res;
+  try { res = await fetch('/api/sessao', { cache: 'no-store' }); } catch { return false; } // sem internet: segue como estava
+  if (res.status === 404) localStorage.removeItem(K.modo); // site sem servidor (só os arquivos)
+  if (!res.ok) return modo() !== antes;
+  let s;
+  try { s = await res.json(); } catch { return false; }
+  Object.assign(sessao, s);
+  if (s.configurado) localStorage.setItem(K.modo, 'servidor');
+  else localStorage.removeItem(K.modo);
+  if (s.logado) setCfg({ planilha: s.planilha || getCfg().planilha }); // o token não precisa mais ficar neste aparelho
+  return modo() !== antes;
+}
+
+async function pedir(url, method, corpo) {
+  let res;
+  try {
+    res = await fetch(url, { method, headers: { 'Content-Type': 'application/json' }, body: corpo ? JSON.stringify(corpo) : undefined });
+  } catch {
+    throw new ApiError('Sem internet.', 'REDE');
+  }
+  let j;
+  try { j = await res.json(); } catch { throw new ApiError(`O servidor respondeu com erro ${res.status}.`, 'HTTP'); }
+  if (j.code === 'LOGIN') sessao.logado = false;
+  if (!j.ok) throw new ApiError(j.error || 'Erro desconhecido.', j.code || (res.ok ? 'API' : 'HTTP'));
+  return j.data;
+}
+
+export async function entrar(senha) {
+  await pedir('/api/sessao', 'POST', { senha });
+  await verSessao();
+}
+export async function sair() {
+  await pedir('/api/sessao', 'DELETE');
+  sessao.logado = false;
+}
+export function push(acao, inscricao) {
+  return pedir('/api/push', 'POST', { acao, inscricao });
 }
 
 export function hoje() {
@@ -40,7 +97,7 @@ export function clearCache() {
 
 /* ---------- Fila de envios feitos sem internet ---------- */
 
-const ENFILERAVEIS = ['saveDay', 'addPrice', 'setChallenge', 'setMonthChallenge', 'saveMeasures', 'setBudget'];
+const ENFILERAVEIS = ['saveDay', 'addDay', 'salvarRotina', 'salvarAlimento', 'removerAlimento', 'salvarPrato', 'removerPrato', 'addPrice', 'setChallenge', 'setMonthChallenge', 'saveMeasures', 'setBudget'];
 
 export function outbox() {
   try { return JSON.parse(localStorage.getItem(K.outbox)) || []; } catch { return []; }
@@ -49,30 +106,37 @@ function setOutbox(list) {
   localStorage.setItem(K.outbox, JSON.stringify(list));
 }
 
-export async function flushOutbox() {
-  const fila = outbox();
-  if (!fila.length || isDemo()) return 0;
-  let enviados = 0;
-  while (fila.length) {
-    const job = fila[0];
+let enviando = null;
+/** Envia a fila em ordem. Só tira um registro da fila quando a planilha respondeu sobre ele. */
+export function flushOutbox() {
+  enviando ||= enviarFila().finally(() => { enviando = null; });
+  return enviando;
+}
+async function enviarFila() {
+  const r = { enviados: 0, recusados: [] };
+  if (isDemo()) return r;
+  while (outbox().length) {
+    const job = outbox()[0];
     try {
       await remote(job.action, job.payload);
+      r.enviados++;
     } catch (e) {
-      if (e.code === 'REDE') break;
-      job.erro = e.message; // erro da planilha: descarta para não travar a fila
+      if (e.code !== 'API') break; // rede, senha ou servidor: tenta de novo depois
+      r.recusados.push(e.message); // a planilha recusou o conteúdo: não adianta insistir
     }
-    fila.shift();
-    enviados++;
-    setOutbox(fila);
+    setOutbox(outbox().slice(1));
   }
-  return enviados;
+  return r;
 }
 
 /* ---------- Chamada principal ---------- */
 
 export async function call(action, payload = {}) {
   if (isDemo()) return demo(action, payload);
+  // Com coisa na fila, entra atrás dela para a ordem não trocar
+  if (outbox().length && ENFILERAVEIS.includes(action)) await flushOutbox();
   try {
+    if (outbox().length && ENFILERAVEIS.includes(action)) throw new ApiError('Fila pendente.', 'REDE');
     return await remote(action, payload);
   } catch (e) {
     if (e.code === 'REDE' && ENFILERAVEIS.includes(action)) {
@@ -86,6 +150,11 @@ export async function call(action, payload = {}) {
 }
 
 async function remote(action, payload) {
+  if (modo() === 'servidor') return pedir('/api/planilha', 'POST', { action, payload });
+  return direto(action, payload);
+}
+
+async function direto(action, payload) {
   const c = getCfg();
   let res;
   try {
@@ -112,10 +181,29 @@ export async function testarConexao(url, token) {
   const antigo = getCfg();
   setCfg({ ...antigo, url, token });
   try {
-    return await remote('ping', {});
+    return await direto('ping', {});
   } finally {
     setCfg(antigo);
   }
+}
+
+/** Listas em que o nome identifica a linha (alimentos e pratos próprios). */
+export const semNome = (l, nome) => (l || []).filter((x) => x.nome.toLowerCase() !== nome.toLowerCase());
+export const comNome = (l, x) => [...semNome(l, x.nome), x];
+
+/* ---------- Registro rápido: a mesma conta que a planilha faz, para a tela responder na hora ---------- */
+
+export function aplicarNoDia(d, p) {
+  Object.entries(p.somar || {}).forEach(([c, n]) => { d[c] = Math.max(0, Math.round(((d[c] || 0) + n) * 100) / 100); });
+  Object.assign(d, p.definir || {});
+}
+export function aplicarMarcas(estado, p) {
+  estado.marcas ||= {};
+  estado.usos ||= {};
+  const m = (estado.marcas[p.data] ||= {});
+  Object.entries(p.marca || {}).forEach(([k, v]) => { m[k] ??= v; });
+  (p.desmarca || []).forEach((k) => delete m[k]);
+  if (p.usou) estado.usos[p.usou] = (estado.usos[p.usou] || 0) + 1;
 }
 
 /* ---------- Modo demonstração: simula a planilha no próprio celular ---------- */
@@ -196,7 +284,7 @@ function seedDemo() {
   compra('2027-02-09', 'Diversos (hortifruti)', 'Feira', 1, 210);
   const s = {
     config: { ...CONFIG }, plano, diario, desafios, medidas, itens, precos: [],
-    orcamento: { mensal: 800, tolerancia: 0.1 }, fotos: [], nextRow: 2, fds: FDS,
+    orcamento: { mensal: 800, tolerancia: 0.1 }, fotos: [], nextRow: 2, fds: FDS, cardapio: CARDAPIO, estado: { rotina: {}, marcas: {}, usos: {} },
   };
   precos.forEach((p) => addPriceDemo(s, p));
   return s;
@@ -239,19 +327,34 @@ function addPriceDemo(s, p) {
 async function demo(action, p) {
   await new Promise((r) => setTimeout(r, 120));
   const s = demoState();
+  s.estado ||= { rotina: {}, marcas: {}, usos: {} };
   const pronto = (x) => { recalcPlano(s); saveDemo(s); return x; };
   switch (action) {
     case 'ping': return { pong: true, demo: true };
     case 'bootstrap':
       recalcPlano(s);
-      return JSON.parse(JSON.stringify({ fds: FDS, ...s, fotos: s.fotos.map(({ dataUrl, ...f }) => f), lidoEm: new Date().toISOString() }));
+      return JSON.parse(JSON.stringify({ fds: FDS, cardapio: CARDAPIO, ...s, fotos: s.fotos.map(({ dataUrl, ...f }) => f), lidoEm: new Date().toISOString() }));
     case 'saveDay': {
       const d = s.diario.find((x) => x.data === p.data);
       if (!d) throw new ApiError('O diário vai de 01/01/2027 a 31/12/2027.');
       Object.assign(d, { peso: p.peso, kcal: p.kcal, proteina: p.proteina, passos: p.passos, treino: p.treino || '', agua: p.agua, sono: p.sono, plano: !!p.plano, obs: p.obs || '', doses: p.doses ?? null });
       recalcMedias(s.diario);
+      aplicarMarcas(s.estado, p);
       return pronto({ data: d.data, media: d.media, metaPeso: d.metaPeso });
     }
+    case 'addDay': {
+      const d = s.diario.find((x) => x.data === p.data);
+      if (!d) throw new ApiError('O diário vai de 01/01/2027 a 31/12/2027.');
+      aplicarNoDia(d, p);
+      recalcMedias(s.diario);
+      aplicarMarcas(s.estado, p);
+      return pronto({ ...d });
+    }
+    case 'salvarAlimento': s.alimentos = comNome(s.alimentos, p); return pronto({});
+    case 'removerAlimento': s.alimentos = semNome(s.alimentos, p.nome); return pronto({});
+    case 'salvarPrato': s.pratos = comNome(s.pratos, p); return pronto({});
+    case 'removerPrato': s.pratos = semNome(s.pratos, p.nome); return pronto({});
+    case 'salvarRotina': s.estado.rotina = p.rotina; return pronto({});
     case 'addPrice': return pronto(addPriceDemo(s, p));
     case 'deletePrice': s.precos = s.precos.filter((x) => x.row !== p.row); return pronto({ removido: p.row });
     case 'saveItem': {

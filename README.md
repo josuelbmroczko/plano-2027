@@ -4,7 +4,11 @@ App (PWA) para o plano de emagrecimento. Os dados ficam na planilha **Plano de E
 
 O que o app faz:
 
-- **Hoje:** registra peso, calorias, proteína, passos, treino, água, sono e se você seguiu o plano. Mostra a meta do dia, os avisos e o desafio da semana.
+- **Hoje:** mostra o dia como o caminho do sol, de acordar a dormir, e diz qual é a próxima coisa a fazer. Refeição, água, peso, passos e treino são registrados com um toque, com opção de desfazer.
+- **Como está seu dia:** normal, corrido, cansado ou festa. O modo muda o treino, as dicas e os avisos daquele dia.
+- **Meu dia e avisos:** seus horários e quais avisos quer receber. Depois de 4 registros, os avisos passam a seguir o horário em que você realmente come e se pesa.
+- **Alimentos:** tabela nutricional com 459 alimentos da TACO e alguns itens de rótulo. Busca, porção em gramas ou medida caseira, calorias, proteína, carboidrato, gordura e fibra. Você cadastra os seus pelo rótulo.
+- **Montar prato:** monte até três pratos de teste, veja se cabem na refeição, aceite o ajuste sugerido, compare lado a lado e some no dia.
 - **Progresso:** mostra a média de 7 dias, quanto perdeu, o IMC, um gráfico de média contra meta, o resultado mês a mês e as medidas.
 - **Mercado:** registra compras e mostra o preço por kg e o custo por 100 g de proteína. Compara com o menor preço que você já pagou, sugere a troca mais barata, acompanha o orçamento do mês e diz onde economizar.
 - **Fim de semana:** banco de calorias (seg a qui guarda 150 kcal, sáb e dom ganha 300), contador de doses com limite e botões rápidos de cerveja, cachaça e petisco. Os números ficam na aba "Fim de Semana" da planilha.
@@ -16,52 +20,52 @@ Sem a planilha conectada, o app abre em **modo demonstração**, com dados de ex
 
 ---
 
-## Passo 1: ligar a planilha (Apps Script), uns 10 minutos
+## Passo 1: planilha (Apps Script)
 
-1. Abra a planilha **Plano de Emagrecimento 2027** no computador.
-2. Vá em **Extensões > Apps Script**.
-3. No arquivo `Código.gs`, apague tudo e cole o conteúdo de [`apps-script/Code.gs`](apps-script/Code.gs). Salve com Ctrl+S.
-4. Clique na engrenagem (**Configurações do projeto**):
-   - Marque **"Mostrar o arquivo de manifesto appsscript.json no editor"**. Volte ao editor, abra `appsscript.json` e troque o conteúdo pelo de [`apps-script/appsscript.json`](apps-script/appsscript.json). Isso deixa o fuso em São Paulo, para as datas não pularem um dia.
-   - Em **Propriedades do script**, adicione a propriedade `API_TOKEN` com uma senha longa. Para gerar uma, rode no PowerShell o comando abaixo e copie o resultado:
+**Já usava a versão 1?** Faça só os itens 2, 4 e 5 e, no lugar do 6, vá em **Implantar > Gerenciar implantações > editar > Nova versão**. A URL continua a mesma.
 
-     ```powershell
-     -join ((48..57)+(65..90)+(97..122) | Get-Random -Count 40 | ForEach-Object {[char]$_})
-     ```
+1. Abra a planilha no computador e vá em **Extensões > Apps Script**.
+2. Em `Código.gs`, apague tudo, cole [`apps-script/Code.gs`](apps-script/Code.gs) e salve.
+3. Na engrenagem (**Configurações do projeto**), marque **Mostrar o arquivo de manifesto** e troque o conteúdo de `appsscript.json` pelo de [`apps-script/appsscript.json`](apps-script/appsscript.json). Em **Propriedades do script**, crie `API_TOKEN` com um valor longo. Para gerar:
 
-5. No editor, escolha a função **`testarInstalacao`** e clique em **Executar**. O Google vai pedir autorização: escolha sua conta, depois **Avançado > Acessar (não seguro)** e **Permitir**. O aviso aparece porque o script é seu e não foi verificado pelo Google. No registro deve aparecer "API_TOKEN configurado".
-6. Clique em **Implantar > Nova implantação**, tipo **App da Web**:
-   - Executar como: **Eu**
-   - Quem pode acessar: **Qualquer pessoa**
-7. Clique em **Implantar** e copie a **URL do app da Web** (termina em `/exec`).
+   ```powershell
+   -join ((48..57)+(65..90)+(97..122) | Get-Random -Count 40 | ForEach-Object {[char]$_})
+   ```
 
-> "Qualquer pessoa" significa que a URL funciona sem login do Google. Sem o token, ninguém consegue ler nem gravar nada. Não compartilhe a URL junto com o token.
+4. No editor, escolha a função **`testarInstalacao`** e clique em **Executar**.
+5. Autorize: sua conta, **Avançado > Acessar (não seguro)**, **Permitir**. A versão 2 pede duas permissões novas: criar gatilhos e acessar a internet, usadas só para os avisos.
+6. **Implantar > Nova implantação > App da Web**, executar como **Eu**, acesso para **Qualquer pessoa**. Copie a URL que termina em `/exec`.
 
-## Passo 2: publicar na Vercel
+## Passo 2: variáveis na Vercel
 
-Escolha uma das duas formas.
-
-**A) Pela linha de comando**, de dentro desta pasta:
+Gere as duas chaves dos avisos, de dentro desta pasta:
 
 ```powershell
-npm install -g vercel
+npm run chaves
 ```
 
-```powershell
-vercel --prod
-```
+Na Vercel, em **Settings > Environment Variables**, crie:
 
-Na primeira vez ele pede login e faz algumas perguntas. Aceite as respostas padrão: não há build, é um site estático.
+| Nome | Valor |
+|---|---|
+| `SHEETS_URL` | a URL do passo 1, terminada em `/exec` |
+| `SHEETS_TOKEN` | o mesmo valor de `API_TOKEN` |
+| `APP_SENHA` | uma senha sua, com 10 caracteres ou mais. É a que você digita no celular |
+| `VAPID_PUBLIC_KEY` | "Public Key" do comando acima |
+| `VAPID_PRIVATE_KEY` | "Private Key" do comando acima |
+| `SHEETS_LINK` | opcional: link da planilha, para o atalho no menu Mais |
 
-**B) Pelo GitHub:** suba esta pasta para um repositório e, na Vercel, use **Add New > Project > Import**. Deixe Framework como "Other" e o build vazio.
+Depois **publique de novo**: variável nova só vale na próxima publicação. Não troque as chaves VAPID depois, senão cada aparelho terá que ligar os avisos outra vez.
 
 ## Passo 3: no celular
 
-1. Abra o endereço que a Vercel deu, por exemplo `https://plano-2027.vercel.app`.
-2. Vá em **Mais > Configurações**, cole a **URL** do passo 1 e o **token**, e toque em **Testar e salvar**.
-3. Instale o app:
-   - **Android (Chrome):** menu ⋮ > **Instalar app** (ou "Adicionar à tela inicial").
-   - **iPhone (Safari):** botão Compartilhar > **Adicionar à Tela de Início**.
+1. Abra o endereço da Vercel e digite a `APP_SENHA`. O aparelho fica conectado por 6 meses.
+2. Instale: no **Android (Chrome)**, menu ⋮ > Instalar app. No **iPhone (Safari)**, Compartilhar > Adicionar à Tela de Início (iOS 16.4 ou mais novo).
+3. No app instalado, vá em **Mais > Meu dia e avisos**, ajuste os horários e toque em **Ligar avisos**. Use **Mandar um aviso de teste** para conferir.
+
+### Como os avisos funcionam
+
+O cron grátis da Vercel só roda uma vez por dia. Por isso, quem marca a hora é um gatilho do Apps Script, a cada 15 minutos: ele manda os dados do dia para `/api/avisos`, que escolhe o que está na hora e envia. O gatilho é criado sozinho quando você liga os avisos. O que já foi registrado não vira aviso, e os textos não mostram peso, porque aparecem na tela bloqueada.
 
 ---
 
@@ -71,11 +75,15 @@ Toda mensagem de erro do app tem um link **"O que fazer"**. Os casos mais comuns
 
 | Problema | Solução |
 |---|---|
-| "Token inválido" | O token do app tem que ser igual ao `API_TOKEN` do Apps Script. |
+| "Token inválido" | `SHEETS_TOKEN` na Vercel tem que ser igual ao `API_TOKEN` do Apps Script. |
+| "Ação desconhecida" ou "Code.gs antigo" | Cole o `Code.gs` novo e publique uma **nova versão** da implantação. |
+| Os avisos não chegam | No Apps Script, em **Acionadores**, veja se `dispararAvisos` existe e se mostra erro. Confira também a economia de bateria do celular. |
 | "Resposta não veio em JSON" | A URL precisa terminar em `/exec`, e o acesso tem que estar em "Qualquer pessoa". |
 | "A aba X não existe" | Alguém renomeou ou apagou uma aba. Volte o nome ou use Arquivo > Histórico de versões. |
 | Mudei o Code.gs e nada mudou | Em Implantar > Gerenciar implantações, edite a implantação e escolha **Nova versão**. A URL continua a mesma. |
 | Estraguei a planilha | Arquivo > Histórico de versões > restaure uma versão anterior. |
+
+As abas **Alimentos** e **Pratos** são criadas pelo app no primeiro cadastro. Pode editar e incluir linhas direto nelas; os valores de Alimentos são por 100 g.
 
 **Não renomeie as abas nem mude a ordem das colunas.** O app depende delas. Pode adicionar linhas na aba Itens, por exemplo trocas novas.
 
@@ -92,6 +100,13 @@ Em **Mais > Copiar resumo para o Claude**, o app copia seus números da semana. 
 index.html             tela base
 css/app.css            visual (tema claro e escuro)
 js/app.js              telas e botões
+js/hoje.js             céu do dia, medidores e folhas de registro
+js/rotina.js           horários, hábitos, próxima ação e avisos (app e servidor)
+js/taco.js             tabela TACO, 4ª edição, NEPA/Unicamp (fonte citada, como ela pede)
+js/alimentos.js        busca, contas do prato e ajuste sugerido
+js/prato.js            telas da tabela e do montador
+js/avisos.js           liga e desliga os avisos no aparelho
+js/efeitos.js          animações
 js/rules.js            alertas, metas, preços, orçamento e trocas
 js/help.js             textos da Ajuda e regras
 js/api.js              conversa com a planilha, fila offline e modo demonstração
@@ -99,13 +114,14 @@ js/data.js             dados de exemplo do modo demonstração
 js/util.js             datas e números no formato brasileiro
 sw.js                  funcionamento offline
 manifest.webmanifest   instalação como app
+api/                   funções da Vercel: login, ponte com a planilha e avisos
 apps-script/           código da API que fica dentro da planilha
 ```
 
-Para testar no computador sem publicar:
+Para testar no computador:
 
 ```powershell
-python -m http.server 8790
+npm run dev
 ```
 
-Depois abra http://localhost:8790.
+Depois abra http://localhost:8790. Sem um arquivo `.env`, ele abre com dados de exemplo; para usar a planilha, copie `.env.example` para `.env` e preencha. Os testes rodam com `npm test`.
