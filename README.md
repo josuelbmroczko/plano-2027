@@ -6,10 +6,13 @@ O que o app faz:
 
 - **Hoje:** mostra o dia como o caminho do sol, de acordar a dormir, e diz qual é a próxima coisa a fazer. Refeição, água, peso, passos e treino são registrados com um toque, com opção de desfazer.
 - **Como está seu dia:** normal, corrido, cansado ou festa. O modo muda o treino, as dicas e os avisos daquele dia.
+- **Jogo:** cada hábito do dia vale metros em uma montanha. São 3 missões por dia, baú com achados para colecionar, dias seguidos, medalhas e uma disputa de segunda a domingo.
+- **Amigos:** cada um entra com o próprio usuário e senha, pelo celular ou computador, e joga contra as próprias metas. Todos veem só metros e conquistas uns dos outros.
+- **O que mudou:** histórico dos registros, das mudanças de rotina e dos ajustes de horário que o app fez sozinho.
 - **Meu dia e avisos:** seus horários e quais avisos quer receber. Depois de 4 registros, os avisos passam a seguir o horário em que você realmente come e se pesa.
 - **Alimentos:** tabela nutricional com 459 alimentos da TACO e alguns itens de rótulo. Busca, porção em gramas ou medida caseira, calorias, proteína, carboidrato, gordura e fibra. Você cadastra os seus pelo rótulo.
 - **Montar prato:** monte até três pratos de teste, veja se cabem na refeição, aceite o ajuste sugerido, compare lado a lado e some no dia.
-- **Evolução do físico:** na aba Fotos, cada foto de corpo pode ser enviada ao Claude com o pedido pronto (primeira, anterior e atual). A resposta fica guardada na coluna Análise da aba Fotos.
+- **Evolução do físico:** em Mais > Fotos, cada foto de corpo pode ser enviada ao Claude com o pedido pronto (primeira, anterior e atual). A resposta fica guardada na coluna Análise da aba Fotos.
 - **Água:** o aviso diz quanto beber, no intervalo que você escolher, e o botão registra a mesma quantidade.
 - **Progresso:** mostra a média de 7 dias, quanto perdeu, o IMC, um gráfico de média contra meta, o resultado mês a mês e as medidas.
 - **Mercado:** registra compras e mostra o preço por kg e o custo por 100 g de proteína. Compara com o menor preço que você já pagou, sugere a troca mais barata, acompanha o orçamento do mês e diz onde economizar.
@@ -20,9 +23,15 @@ O que o app faz:
 
 Sem a planilha conectada, o app abre em **modo demonstração**, com dados de exemplo salvos só no aparelho.
 
+### Regras do jogo que protegem a saúde
+
+Peso perdido não vale metros. Comer menos que 80% da meta também não, e passar da meta de água ou de passos não rende nada a mais. Amigos menores de 18 anos ou com IMC abaixo de 22 só recebem metas de hábito, sem déficit de calorias.
+
 ---
 
 ## Passo 1: planilha (Apps Script)
+
+**Já usava a versão 2?** Publique o site primeiro. Depois faça o item 2 e, no lugar do 6, vá em **Implantar > Gerenciar implantações > editar > Nova versão**. Até lá o app segue funcionando, só sem a aba Jogo.
 
 **Já usava a versão 1?** Faça só os itens 2, 4 e 5 e, no lugar do 6, vá em **Implantar > Gerenciar implantações > editar > Nova versão**. A URL continua a mesma.
 
@@ -65,6 +74,14 @@ Depois **publique de novo**: variável nova só vale na próxima publicação. N
 2. Instale: no **Android (Chrome)**, menu ⋮ > Instalar app. No **iPhone (Safari)**, Compartilhar > Adicionar à Tela de Início (iOS 16.4 ou mais novo).
 3. No app instalado, vá em **Mais > Meu dia e avisos**, ajuste os horários e toque em **Ligar avisos**. Use **Mandar um aviso de teste** para conferir.
 
+## Passo 4: chamar os amigos
+
+1. Em **Jogo**, toque em **Convidar amigo** e mande o link. Ele vale 7 dias e funciona uma vez.
+2. A pessoa escolhe nome, usuário e senha, informa altura, peso e idade, e o app calcula as metas dela.
+3. Esqueceu a senha? No fim da tela Jogo, toque em **Nova senha** e mande o link novo.
+
+**Não compartilhe a planilha com os amigos.** Os registros de todos ficam nela, inclusive o peso, e quem abre a planilha vê tudo. O convite avisa isso antes de a pessoa criar a conta.
+
 ### Como os avisos funcionam
 
 O cron grátis da Vercel só roda uma vez por dia. Por isso, quem marca a hora é um gatilho do Apps Script, a cada 15 minutos: ele manda os dados do dia para `/api/avisos`, que escolhe o que está na hora e envia. O gatilho é criado sozinho quando você liga os avisos. O que já foi registrado não vira aviso, e os textos não mostram peso, porque aparecem na tela bloqueada.
@@ -85,6 +102,8 @@ Toda mensagem de erro do app tem um link **"O que fazer"**. Os casos mais comuns
 | Mudei o Code.gs e nada mudou | Em Implantar > Gerenciar implantações, edite a implantação e escolha **Nova versão**. A URL continua a mesma. |
 | Estraguei a planilha | Arquivo > Histórico de versões > restaure uma versão anterior. |
 
+O app cria sozinho as abas **Jogadores** (contas; as senhas ficam protegidas e ninguém consegue ler), **Diário Amigos**, **Dados Amigos**, **Jogo** (horários e marcas do dia) e **Histórico**.
+
 As abas **Alimentos** e **Pratos** são criadas pelo app no primeiro cadastro. Pode editar e incluir linhas direto nelas; os valores de Alimentos são por 100 g.
 
 **Não renomeie as abas nem mude a ordem das colunas.** O app depende delas. Pode adicionar linhas na aba Itens, por exemplo trocas novas.
@@ -94,7 +113,7 @@ As abas **Alimentos** e **Pratos** são criadas pelo app no primeiro cadastro. P
 Em **Mais > Copiar resumo para o Claude**, o app copia seus números da semana. Cole na conversa e diga o que quer mudar.
 
 - **Mudanças na planilha** (metas, calorias, desafios, itens e trocas): aparecem no app depois de "Atualizar dados". Não precisa publicar de novo.
-- **Mudanças no app** (telas, campos, regras): o Claude edita os arquivos desta pasta e você roda `vercel --prod` de novo. Se mudar o `Code.gs`, cole o arquivo de novo no Apps Script e publique uma **nova versão** da implantação.
+- **Mudanças no app** (telas, campos, regras): edite os arquivos desta pasta e envie para o GitHub. A Vercel publica sozinha. Se mudar o `Code.gs`, cole o arquivo de novo no Apps Script e publique uma **nova versão** da implantação.
 
 ## Arquivos
 
@@ -103,6 +122,9 @@ index.html             tela base
 css/app.css            visual (tema claro e escuro)
 js/app.js              telas e botões
 js/hoje.js             céu do dia, medidores e folhas de registro
+js/jogo.js             regras do jogo: metros, missões, baú, placar e medalhas (app e servidor)
+js/amigo.js            metas e dados das contas dos amigos (app e servidor)
+js/trilha.js           telas do jogo, convite e perfil
 js/rotina.js           horários, hábitos, próxima ação e avisos (app e servidor)
 js/taco.js             tabela TACO, 4ª edição, NEPA/Unicamp (fonte citada, como ela pede)
 js/alimentos.js        busca, contas do prato e ajuste sugerido
@@ -117,7 +139,7 @@ js/data.js             dados de exemplo do modo demonstração
 js/util.js             datas e números no formato brasileiro
 sw.js                  funcionamento offline
 manifest.webmanifest   instalação como app
-api/                   funções da Vercel: login, ponte com a planilha e avisos
+api/                   funções da Vercel: login, contas, ponte com a planilha e avisos
 apps-script/           código da API que fica dentro da planilha
 ```
 

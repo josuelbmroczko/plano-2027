@@ -1,5 +1,6 @@
 // Funções comuns do servidor. As chaves só existem aqui, nas variáveis de ambiente da Vercel.
-import { createHmac, createHash, timingSafeEqual } from 'node:crypto';
+import { createHmac, createHash, randomBytes, scrypt, timingSafeEqual } from 'node:crypto';
+import { promisify } from 'node:util';
 import webpush from 'web-push';
 
 const env = (n) => (process.env[n] || '').trim();
@@ -36,26 +37,57 @@ export function senhaCerta(s) {
 export function senhaCurta() {
   return env('APP_SENHA').length < 10;
 }
-export function cookieSessao(request, sair = false) {
-  const exp = Date.now() + DIAS * 86400000;
-  const valor = sair ? '' : `${exp}.${assinar(String(exp))}`;
+export function cookieSessao(request, jogador, sair = false) {
+  const valor = sair ? '' : `${jogador}.${Date.now() + DIAS * 86400000}`;
   const seguro = new URL(request.url).hostname === 'localhost' ? '' : ' Secure;';
-  return `${COOKIE}=${valor}; Path=/; HttpOnly;${seguro} SameSite=Strict; Max-Age=${sair ? 0 : DIAS * 86400}`;
+  return `${COOKIE}=${valor && `${valor}.${assinar(valor)}`}; Path=/; HttpOnly;${seguro} SameSite=Strict; Max-Age=${sair ? 0 : DIAS * 86400}`;
 }
-export function logado(request) {
-  if (faltando().length) return false;
-  const m = new RegExp(`(?:^|;\\s*)${COOKIE}=(\\d+)\\.([\\w-]+)`).exec(request.headers.get('cookie') || '');
-  return !!m && Number(m[1]) > Date.now() && igual(m[2], assinar(m[1]));
+/** Quem está usando: 'dono', o id de um amigo, ou null sem login. */
+export function quem(request) {
+  if (faltando().length) return null;
+  const m = new RegExp(`(?:^|;\\s*)${COOKIE}=(?:(dono|j_\\w+)\\.)?(\\d+)\\.([\\w-]+)`).exec(request.headers.get('cookie') || '');
+  if (!m || Number(m[2]) <= Date.now()) return null;
+  // Sem nome no cookie: sessão aberta antes de existirem amigos, que só podia ser do dono
+  return igual(m[3], assinar(m[1] ? `${m[1]}.${m[2]}` : m[2])) ? m[1] || 'dono' : null;
+}
+
+/* ---------- Senha dos amigos ---------- */
+
+const embaralhar = promisify(scrypt);
+const VAZIA = `scrypt:${'0'.repeat(32)}:${'0'.repeat(128)}`; // usuário inexistente gasta o mesmo tempo
+
+export async function protegerSenha(senha) {
+  const sal = randomBytes(16).toString('hex');
+  return `scrypt:${sal}:${(await embaralhar(senha, sal, 64)).toString('hex')}`;
+}
+export async function senhaConfere(senha, guardada) {
+  const [, sal, h] = (guardada || VAZIA).split(':');
+  const certa = igual((await embaralhar(String(senha), sal, 64)).toString('hex'), h);
+  return !!guardada && certa;
+}
+
+const tentativas = new Map();
+/** Trava depois de 10 erros em 10 minutos, separada para cada usuário. */
+export function travado(nome) {
+  const agora = Date.now();
+  if (tentativas.size > 500) tentativas.clear();
+  const l = (tentativas.get(nome) || []).filter((t) => agora - t < 600000);
+  tentativas.set(nome, l);
+  return l.length >= 10;
+}
+export async function errou(nome) {
+  tentativas.get(nome)?.push(Date.now());
+  await new Promise((r) => setTimeout(r, 800));
 }
 
 /* ---------- Planilha ---------- */
 
-export async function planilha(action, payload = {}) {
+export async function planilha(action, payload = {}, jogador = 'dono') {
   let res;
   try {
     res = await fetch(env('SHEETS_URL'), {
       method: 'POST',
-      body: JSON.stringify({ token: env('SHEETS_TOKEN'), action, payload }),
+      body: JSON.stringify({ token: env('SHEETS_TOKEN'), jogador, action, payload }),
       signal: AbortSignal.timeout(50000),
     });
   } catch {

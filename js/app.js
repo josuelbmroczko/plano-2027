@@ -5,18 +5,21 @@ import {
   precoStats, analisarCompra, rankingProteina, orcamentoMes, sugestoesEconomia, itemInfo, fimDeSemana,
 } from './rules.js';
 import {
-  agora, estadoDe, habito, relogio, minutos, MODOS, REFEICOES, avisosDoDia, diaDificil, eventos,
+  agora, estadoDe, habito, horarios, relogio, minutos, MODOS, REFEICOES, avisosDoDia, diaDificil, eventos, ajustes, modoDoDia,
 } from './rotina.js';
+import { altitude, diasDe, metasDe, podio, fogueira, resumo, segunda, vivo, TOLERANCIA } from './jogo.js';
+import { calcularMetas, recalcMedias, OBJETIVOS } from './amigo.js';
+import * as T from './trilha.js';
 import * as H from './hoje.js';
 import * as P from './prato.js';
 import { acharAlimento, totalPrato, porCem } from './alimentos.js';
 import * as avisos from './avisos.js';
 import { ehCorpo, viewEvolucao, blocoAnalise, paraComparar, pedido, enviar as enviarAnalise } from './fisico.js';
-import { animarMedidores, trocarTela, festejar, vibrar } from './efeitos.js';
+import { animarMedidores, trocarTela, festejar, vibrar, tocar, subir, conquista, somLigado, mudarSom } from './efeitos.js';
 import { AJUDA, GRUPOS, REGRAS } from './help.js';
 import { ymd, parse, addDays, diffDays, br, brCurto, diaSemana, num, int, brl, esc, toNum } from './util.js';
 
-const VERSAO = '2.1.0';
+const VERSAO = '3.0.0';
 const $ = (s, el = document) => el.querySelector(s);
 const app = $('#app');
 
@@ -93,13 +96,67 @@ async function atualizar(silencioso = false) {
     D = novo;
     lidoEm = Date.now();
     api.setCache(D);
+    perceberHabito();
     if (!silencioso) toast('Dados atualizados.');
   } catch (e) {
     if (e.code === 'LOGIN') return render();
     if (!D) { app.innerHTML = telaSemDados(e); return; }
     if (!(silencioso && e.code === 'REDE')) mostrarErro(e);
   }
-  if (!sujo && !document.querySelector('dialog[open]') && !digitando()) render();
+  if (!sujo && !document.querySelector('dialog[open]') && !digitando()) {
+    render();
+    mostrarPodio();
+  }
+}
+
+/** Se o horário de algo mudou porque a pessoa mudou de hábito, anota no histórico e conta. */
+function perceberHabito() {
+  const h = hojeApp();
+  if (h < START || h > FIM || !D.eu) return;
+  const a = ajustes(estadoDe(D), h);
+  if (!a) return;
+  D.estado.vistos = a.vistos;
+  api.setCache(D);
+  api.call('registrarAjuste', a).catch(() => {});
+  if (a.texto) toast(`Ajustei seus horários: ${esc(a.texto)}.`);
+}
+
+/** Como está o jogo agora, já com o que acabou de ser registrado. */
+function partida() {
+  if (!D?.eu) return null; // planilha com o Code.gs antigo
+  const h = hojeApp(), { rotina } = estadoDe(D);
+  const r = resumo(diasDe(D, rotina), h, D.eu.id, metasDe(D, rotina, h));
+  return { r, h, v: vivo(D.placar, D.eu, r, h) };
+}
+
+/** Mostra o que o registro rendeu: metros, missão, altura nova e quem ficou para trás. */
+function comemorar(a, b) {
+  const m = b.r.hoje - a.r.hoje;
+  if (m <= 0) return;
+  subir(m);
+  const novas = b.r.missoes.filter((x) => x.feita && !a.r.missoes.find((y) => y.id === x.id)?.feita);
+  novas.forEach((x) => conquista('🎯', 'Missão cumprida', x.texto));
+  const alt = altitude(b.r.total);
+  if (alt.nivel > altitude(a.r.total).nivel) conquista('⛰️', alt.nome, `Sua altitude total chegou a ${int(b.r.total)} m.`);
+  const passei = b.v.jogadores.filter((j) => j.id !== b.v.eu.id && j.semana < b.r.semana && j.semana >= a.r.semana && j.semana > 0);
+  if (passei.length) conquista('🏁', `Você passou ${passei.map((j) => j.nome).join(' e ')}`, `Agora está em ${b.v.eu.pos}º na semana.`);
+  if (!a.r.garantido && b.r.garantido && b.r.atual > 1) conquista('🔥', `${b.r.atual} dias seguidos`, 'O dia de hoje já conta.');
+  if (!fogueira(a.v).acesa && fogueira(b.v).acesa && b.v.jogadores.length > 1) conquista('🔥', 'A fogueira acendeu', 'A turma chegou junto à meta da semana.');
+  const feitas = Object.keys(estadoDe(D).marcas[b.h] || {}).filter((k) => k.startsWith('ok_') || REFEICOES[k]).length;
+  tocar(passei.length ? 'passou' : novas.length ? 'missao' : 'ganho', Math.min(9, feitas)); // cada registro do dia soa um pouco mais alto
+  if (b.r.bauPronto && !a.r.bauPronto) { festejar(); if (!document.querySelector('dialog[open]')) folha(T.folhaBau()); }
+}
+
+/** Na primeira visita da semana, mostra quem venceu a que acabou. */
+function mostrarPodio(sempre = false) {
+  const g = partida();
+  if (!g || (!sempre && (!['hoje', 'jogo'].includes(rota().nome) || document.querySelector('dialog[open]')))) return;
+  const p = podio(g.v.jogadores, g.h), chave = `${g.v.eu.id}:${segunda(g.h)}`;
+  if (!p || !p.lugares.some((x) => x.id === g.v.eu.id)) { if (sempre) toast('Ainda não há semana completa com dois jogadores.'); return; }
+  if (!sempre && localStorage.getItem('p27_podio') === chave) return;
+  localStorage.setItem('p27_podio', chave);
+  folha(T.folhaPodio(p, g.v.eu));
+  if (p.lugares.find((x) => x.id === g.v.eu.id).pos === 1) { festejar(); tocar('bau'); }
 }
 
 function digitando() {
@@ -116,16 +173,30 @@ function telaSemDados(e) {
 const ROTAS = {
   hoje: viewHoje, progresso: viewProgresso, mercado: viewMercado, item: viewItem, fotos: viewFotos,
   mais: viewMais, desafios: viewDesafios, plano: viewPlano, ajuda: viewAjuda, config: viewConfig, rotina: viewRotina, alimentos: viewAlimentos,
+  jogo: viewJogo, perfil: () => (D.eu ? T.viewPerfil(D) : semJogo()), historico: () => T.viewHistorico(D.historico), convite: (arg) => T.viewConvite(arg, api.sessao.logado),
 };
+const SO_DONO = ['mercado', 'item', 'fotos', 'desafios', 'plano']; // telas do plano do dono da planilha
+
+const semJogo = () => `<section class="card"><h2>Falta atualizar a planilha</h2><p>O jogo precisa do Code.gs novo no Apps Script, publicado como nova versão.</p><a href="#/ajuda/avisos">Como fazer</a></section>`;
+
+function viewJogo() {
+  const g = partida();
+  return g ? T.viewJogo(g, { dono: !D.amigo, som: somLigado(), partidaDoDia: g.r.partes, novo: D.eu.novo }) : semJogo();
+}
 
 function rota() {
   const [, nome = 'hoje', ...resto] = location.hash.split('/');
-  return { nome: ROTAS[nome] ? nome : 'hoje', arg: resto.map(decodeURIComponent).join('/') };
+  let n = Object.hasOwn(ROTAS, nome) ? nome : 'hoje';
+  if (D?.amigo && SO_DONO.includes(n)) n = 'hoje';
+  if (D?.amigo && !D.temPlano && !['ajuda', 'config', 'convite'].includes(n)) n = 'perfil'; // primeiro as metas, depois o jogo
+  return { nome: n, arg: resto.map(decodeURIComponent).join('/') };
 }
 
-const ORDEM = ['hoje', 'progresso', 'mercado', 'fotos', 'mais'];
+const ORDEM = ['hoje', 'jogo', 'progresso', 'mercado', 'mais'];
 function abaDe(nome) {
-  return ORDEM.includes(nome) ? nome : nome === 'item' ? 'mercado' : 'mais';
+  if (nome === 'item' || (nome === 'alimentos' && D?.amigo)) return 'mercado'; // na conta de amigo, essa aba é a de alimentos
+  if (nome === 'perfil') return 'jogo';
+  return ORDEM.includes(nome) ? nome : 'mais';
 }
 
 function render() {
@@ -148,12 +219,15 @@ function desenhar(nome, arg, chave) {
     a.classList.toggle('ativo', i === aba);
     if (i === aba) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
   });
-  const entrar = api.precisaEntrar() && nome !== 'ajuda';
+  const aba4 = document.querySelector('nav a:nth-of-type(4)');
+  aba4.href = D?.amigo ? '#/alimentos' : '#/mercado';
+  aba4.lastChild.textContent = D?.amigo ? 'Alimentos' : 'Mercado';
+  const entrar = api.precisaEntrar() && !['ajuda', 'convite'].includes(nome);
   document.body.dataset.tela = entrar ? 'entrar' : nome;
   document.body.dataset.fase = H.fase(agoraMin());
   renderStatus();
   if (entrar) app.innerHTML = viewEntrar();
-  else if (!D && !['config', 'ajuda'].includes(nome)) app.innerHTML = '<div class="espera" aria-label="Carregando"><i></i><i></i><i></i></div>';
+  else if (!D && !['config', 'ajuda', 'convite'].includes(nome)) app.innerHTML = '<div class="espera" aria-label="Carregando"><i></i><i></i><i></i></div>';
   else app.innerHTML = ROTAS[nome](arg);
   digitado.forEach(([form, nome2, valor, marcado]) => {
     const x = app.querySelector(`form[data-form="${form}"]`)?.elements[nome2];
@@ -162,6 +236,7 @@ function desenhar(nome, arg, chave) {
   if (nova) window.scrollTo(0, 0);
   if (entrar || !D) return;
   animarMedidores(app);
+  if (nome === 'jogo') T.animarTrilha(app);
   if (nome === 'mercado') atualizarAnalise();
   if (nome === 'fotos') carregarMiniaturas();
   if (nome === 'rotina') verAvisos();
@@ -175,8 +250,8 @@ function desenhar(nome, arg, chave) {
 }
 
 function viewEntrar() {
-  return `<section class="card entrar"><h2>Seu plano, só seu</h2><p>Digite a senha que você criou na Vercel. Este aparelho fica conectado por 6 meses.</p>
-    <form data-form="entrar" class="grade"><input type="text" name="usuario" autocomplete="username" value="plano-2027" hidden>
+  return `<section class="card entrar"><h2>Entrar na subida</h2><p>Este aparelho fica conectado por 6 meses.</p>
+    <form data-form="entrar" class="grade"><label class="largo">Usuário<input name="usuario" autocomplete="username" autocapitalize="none" placeholder="O dono do plano deixa em branco"></label>
       <label class="largo">Senha<input type="password" name="senha" autocomplete="current-password" required></label>
       <button class="btn largo">Entrar</button></form></section>`;
 }
@@ -222,11 +297,14 @@ function viewHoje() {
   const ehHoje = diaSel === h;
 
   let html = '';
-  if (ehHoje) html += H.ceu(D, E, h, agoraMin()) + H.modos(E, h) + H.medidores(D, E, h) + cardFds(h);
+  if (ehHoje) {
+    const g = partida();
+    html += H.ceu(D, E, h, agoraMin()) + (g ? T.faixaHoje(g) : '') + H.modos(E, h) + H.medidores(D, E, h) + (D.amigo ? '' : cardFds(h));
+  }
   else if (h < START) {
     html += `<section class="ceu"><div class="chao so"><h2>Faltam ${diffDays(START, h)} dias</h2><p>O plano começa em 01/01/2027. Ligue os avisos e ajuste seus horários antes.</p>
-      <a class="btn claro" href="#/rotina">Ajustar meu dia</a></div></section>
-      <section class="card"><h3>Para chegar pronto</h3><ul>${AJUDA.comecar.passos.map((x) => `<li>${esc(x)}</li>`).join('')}</ul></section>`;
+      <div class="acoes"><a class="btn claro" href="#/rotina">Ajustar meu dia</a> <a class="btn claro" href="#/jogo">${D.amigo ? 'Ver a turma' : 'Chamar amigos'}</a></div></div></section>
+      <section class="card" ${D.amigo ? 'hidden' : ''}><h3>Para chegar pronto</h3><ul>${AJUDA.comecar.passos.map((x) => `<li>${esc(x)}</li>`).join('')}</ul></section>`;
   }
 
   if (al.length) {
@@ -234,7 +312,7 @@ function viewHoje() {
       ${al.length > 3 ? `<details><summary>Ver mais ${al.length - 3} aviso(s)</summary>${al.slice(3).map(alertaHtml).join('')}</details>` : ''}</section>`;
   }
 
-  html += `<section class="card">
+  if (des) html += `<section class="card">
     <h3>Desafio da semana</h3>
     <label class="check grande"><input type="checkbox" data-act="desafio" data-row="${des.row}" ${des.feito ? 'checked' : ''}> ${esc(des.texto)}</label>
     <p class="muted">Dias ${esc(des.dias)} de ${esc(des.mes)}</p>
@@ -256,7 +334,7 @@ function viewHoje() {
       <label>Treino<select name="treino">${['', 'Treino A', 'Treino B', 'Caminhada', 'Outro exercício', 'Descanso'].map((t) => `<option ${d?.treino === t ? 'selected' : ''} value="${t}">${t || '—'}</option>`).join('')}</select></label>
       <label>Água (litros)<input name="agua" inputmode="decimal" placeholder="ex.: 2,5" value="${val(d?.agua)}"></label>
       <label>Sono (horas)<input name="sono" inputmode="decimal" placeholder="ex.: 7,5" value="${val(d?.sono)}"></label>
-      <label>Álcool (doses)<input name="doses" inputmode="decimal" placeholder="0" value="${val(d?.doses)}"></label>
+      <label ${D.amigo ? 'hidden' : ''}>Álcool (doses)<input name="doses" inputmode="decimal" placeholder="0" value="${val(d?.doses)}"></label>
       <label class="check largo"><input type="checkbox" name="plano" ${d?.plano ? 'checked' : ''}> Segui o plano hoje</label>
       <label class="largo">Observação<textarea name="obs" rows="2" placeholder="O que aconteceu, como foi a fome, humor…">${esc(d?.obs || '')}</textarea></label>
       <button class="btn largo" type="submit">Salvar o dia</button>
@@ -308,8 +386,17 @@ async function registrar(p, msg, volta = true) {
   const marcas = { ...estadoDe(D).marcas[diaSel] };
   const meta = { agua: estadoDe(D).rotina.metaAgua, proteina: planoDoMes(D, diaSel).proteina, passos: d.metaPassos };
   const payload = { ...p, data: diaSel, op: crypto.randomUUID() };
+  const g = partida();
+  if (g && diaSel === g.h && p.marca) {
+    // No horário vale mais. Guarda também a meta de água do dia, para mudar a meta depois não mexer nos dias passados.
+    const hs = horarios(estadoDe(D), diaSel), ok = {};
+    Object.keys(p.marca).forEach((k) => { if (k in hs && !(k in marcas) && !p.marca[`pulou_${k}`] && Math.abs(p.marca[k] - hs[k]) <= TOLERANCIA) ok[`ok_${k}`] = 1; });
+    payload.marca = { ...p.marca, ...ok };
+  }
+  if (g && volta) payload.marca = { ...payload.marca, metaAgua: meta.agua };
   D.estado ||= {};
   api.aplicarNoDia(d, payload);
+  if (D.amigo) recalcMedias(D.diario);
   api.aplicarMarcas(D.estado, payload);
   mudancas++;
   pendentes++;
@@ -320,14 +407,15 @@ async function registrar(p, msg, volta = true) {
     const campos = [...Object.keys(p.somar || {}), ...Object.keys(p.definir || {})];
     const somar = {}, definir = {};
     campos.forEach((c) => { if (c in (p.somar || {})) somar[c] = Math.round(((antes[c] || 0) - d[c]) * 100) / 100; else definir[c] = antes[c]; });
-    desfazer = { data: diaSel, p: { somar, definir, desmarca: Object.keys(p.marca || {}).filter((k) => !(k in marcas)) } };
+    desfazer = { data: diaSel, p: { somar, definir, desmarca: Object.keys(payload.marca || {}).filter((k) => !(k in marcas) && k !== 'metaAgua'), desfeito: true } };
     if (msg) toast(`${esc(msg)} <button data-act="desfazer">Desfazer</button>`);
   } else if (msg) toast(esc(msg));
+  if (g && diaSel === g.h && !p.desfeito) comemorar(g, partida());
   if (volta && (p.marca?.fechar !== undefined || Object.entries(meta).some(([c, m]) => (antes[c] || 0) < m && (d[c] || 0) >= m))) festejar();
   try {
     const r = await api.call('addDay', payload);
     if (r.naFila) toast('Sem internet: guardei e envio depois.');
-    else if (pendentes === 1) { Object.assign(d, r); api.setCache(D); }
+    else if (pendentes === 1) { Object.assign(d, r); if (D.amigo) recalcMedias(D.diario); api.setCache(D); }
   } catch (e) {
     Object.assign(d, antes);
     if (D.estado.marcas) D.estado.marcas[payload.data] = marcas;
@@ -344,14 +432,14 @@ const marcaDe = (id) => ({ [id]: agoraMin() });
 
 function somarRefeicao(tipo, kcal, proteina, nome) {
   fecharFolha();
-  return registrar({ somar: { kcal, proteina }, marca: marcaDe(tipo), ...(nome ? { usou: nome } : {}) }, `${nome || REFEICOES[tipo]}: ${kcal} kcal.`);
+  return registrar({ somar: { kcal, proteina }, marca: marcaDe(tipo), desmarca: [`pulou_${tipo}`], ...(nome ? { usou: nome } : {}) }, `${nome || REFEICOES[tipo]}: ${kcal} kcal.`);
 }
 
 async function mudarRotina(mudar, msg) {
   const antes = D.estado?.rotina;
   const rotina = structuredClone(estadoDe(D).rotina);
   mudar(rotina);
-  D.estado = { ...D.estado, rotina };
+  D.estado = { ...D.estado, rotina, vistos: {} }; // horário mudado à mão não é hábito novo: recomeça a comparação
   mudancas++;
   pendentes++;
   api.setCache(D);
@@ -414,7 +502,7 @@ function viewProgresso() {
   const m = D.medidas[idxMed];
   return `
   <section class="card">
-    <h2>Progresso</h2>
+    <div class="linha-titulo"><h2>Progresso</h2>${D.amigo ? '' : '<a href="#/fotos">Fotos</a>'}</div>
     <div class="kpis">
       <div><span>Média 7 dias</span><b>${num(st.media)} kg</b></div>
       <div><span>Perdido</span><b>${num(st.perdido)} kg</b></div>
@@ -439,10 +527,10 @@ function viewProgresso() {
   </section>
   <section class="card">
     <h3>Mês a mês</h3>
-    <table class="tabela"><thead><tr><th>Mês</th><th>Meta</th><th>Real</th><th>Desafio</th></tr></thead><tbody>
+    <table class="tabela"><thead><tr><th>Mês</th><th>Meta</th><th>Real</th>${D.amigo ? '' : '<th>Desafio</th>'}</tr></thead><tbody>
     ${D.plano.map((p) => `<tr class="${p.pesoReal ? (p.pesoReal <= p.meta ? 'ok' : 'acima') : ''}">
       <td>${MESES[p.mes - 1]}</td><td>${num(p.meta)}</td><td>${num(p.pesoReal)}</td>
-      <td><input type="checkbox" data-act="desafio-mes" data-mes="${p.mes}" ${p.desafioFeito ? 'checked' : ''} aria-label="Desafio de ${MESES[p.mes - 1]} cumprido"></td></tr>`).join('')}
+      ${D.amigo ? '' : `<td><input type="checkbox" data-act="desafio-mes" data-mes="${p.mes}" ${p.desafioFeito ? 'checked' : ''} aria-label="Desafio de ${MESES[p.mes - 1]} cumprido"></td>`}</tr>`).join('')}
     </tbody></table>
   </section>
   <section class="card">
@@ -748,10 +836,10 @@ function viewMais() {
     <li><a href="#/alimentos">Tabela de alimentos</a></li>
     <li><a href="#/alimentos/prato">Montar e comparar pratos</a></li>
     <li><a href="#/rotina">Meu dia e avisos</a></li>
-    <li><a href="#/desafios">Desafios da semana e do mês</a></li>
-    <li><a href="#/plano">Plano do ano</a></li>
+    <li><a href="#/historico">O que mudou: registros e ajustes</a></li>
+    ${D?.amigo ? '<li><a href="#/perfil">Minhas metas</a></li>' : '<li><a href="#/fotos">Fotos e evolução do físico</a></li><li><a href="#/desafios">Desafios da semana e do mês</a></li><li><a href="#/plano">Plano do ano</a></li>'}
     <li><a href="#/ajuda">Ajuda e regras: o que fazer quando algo sai do plano</a></li>
-    <li><button data-act="resumo">Copiar resumo para o Claude</button></li>
+    <li><button data-act="resumo">${D?.amigo ? 'Copiar meu resumo' : 'Copiar resumo para o Claude'}</button></li>
     ${api.getCfg().planilha ? `<li><a href="${esc(api.getCfg().planilha)}" target="_blank" rel="noopener">Abrir a planilha</a></li>` : ''}
     <li><a href="#/config">Configurações</a></li>
   </ul></section>`;
@@ -871,7 +959,7 @@ document.addEventListener('change', (e) => {
 
 const AVISOS = {
   peso: 'Pesar de manhã', refeicoes: 'Refeições', agua: 'Água', treino: 'Treino', fechar: 'Fechar o dia',
-  sono: 'Hora de dormir', fds: 'Fim de semana e dias difíceis', desafio: 'Desafios e medidas',
+  sono: 'Hora de dormir', fds: 'Fim de semana e dias difíceis', desafio: 'Desafios e medidas', jogo: 'Jogo: missões, disputa e amigos chamando',
 };
 
 function viewRotina() {
@@ -920,7 +1008,7 @@ function viewConfig() {
   const o = D?.orcamento || { mensal: '', tolerancia: 0.1 };
   const S = api.sessao, m = api.modo();
   const conexao = m === 'servidor'
-    ? `<section class="card"><h2>Planilha</h2><p>Conectada pela Vercel. As chaves ficam no servidor, não neste aparelho.</p>
+    ? `<section class="card"><h2>Planilha</h2><p>${D?.amigo ? `Você está na conta de ${esc(D.eu.nome)}.` : 'Conectada pela Vercel. As chaves ficam no servidor, não neste aparelho.'}</p>
         <div class="acoes"><button class="btn sec" data-act="testar">Testar conexão</button><button class="btn sec" data-act="sair">Sair deste aparelho</button></div></section>`
     : `<section class="card"><h2>Conectar a planilha</h2>
     <p>${m === 'demo' ? 'Você está vendo dados de exemplo.' : 'Conectado só neste aparelho.'} Para conectar em todos os aparelhos e ligar os avisos, crie as variáveis de ambiente na Vercel. <a href="#/ajuda/avisos">Como fazer</a></p>
@@ -935,7 +1023,7 @@ function viewConfig() {
     </form></details>
   </section>`;
   return `${conexao}
-  ${D ? `<section class="card"><h3>Orçamento do mercado</h3>
+  ${D && !D.amigo ? `<section class="card"><h3>Orçamento do mercado</h3>
     <form data-form="orcamento" class="grade">
       <label>Por mês (R$)<input name="mensal" inputmode="decimal" value="${val(o.mensal)}"></label>
       <label>Tolerância (%)<input name="tolerancia" inputmode="numeric" value="${Math.round((o.tolerancia ?? 0.1) * 100)}"></label>
@@ -996,6 +1084,46 @@ document.addEventListener('click', async (e) => {
       const id = el.dataset.id;
       vibrar();
       await mudarRotina((r) => { r.modo = { data: hojeApp(), id }; }, `Dia ${MODOS[id].nome.toLowerCase()}. Avisos ajustados.`);
+      const leve = ['corrido', 'cansado'].includes(id), h = hojeApp(); // dia leve tem missões mais leves
+      if (D.eu && dia(D, h) && leve !== !!estadoDe(D).marcas[h]?.leve) { diaSel = h; await registrar(leve ? { marca: { leve: 1 } } : { desmarca: ['leve'] }, '', false); }
+    } else if (act === 'bau') {
+      folha(T.folhaBau());
+    } else if (act === 'bau-abrir') {
+      const envio = registrar({ marca: { bau: agoraMin() } }, '', false);
+      const l = partida().r.achados, item = l[l.length - 1].item;
+      folha(T.folhaAchado(item, l.filter((x) => x.item === item).length > 1));
+      festejar();
+      tocar('bau');
+      await envio;
+    } else if (act === 'som') {
+      mudarSom();
+      render();
+    } else if (act === 'podio') {
+      mostrarPodio(true);
+    } else if (act === 'ficha') {
+      const { v } = partida();
+      folha(T.folhaFicha(v.jogadores.find((j) => j.id === el.dataset.id), v.eu));
+    } else if (act === 'cutucar') {
+      folha(T.folhaCutucar(el.dataset.id, el.dataset.nome));
+    } else if (act === 'cutucar-ja') {
+      fecharFolha();
+      const r = await api.jogo({ acao: 'cutucar', para: el.dataset.id, tipo: el.dataset.tipo });
+      toast(`${esc(r.para)} recebeu.`);
+    } else if (act === 'convidar' || act === 'nova-senha') {
+      el.disabled = true;
+      try {
+        const r = await api.call('criarConvite', el.dataset.id ? { jogador: el.dataset.id } : {});
+        folha(T.folhaConvite(`${location.origin}/#/convite/${r.codigo}${el.dataset.id ? '/senha' : ''}`, r.nome));
+      } finally { el.disabled = false; }
+    } else if (act === 'mandar-convite') {
+      const url = el.dataset.link;
+      if (navigator.share) await navigator.share({ title: 'Plano 2027', text: 'Vem subir a montanha comigo. O link vale 7 dias e só funciona uma vez.', url }).catch(() => {});
+      else { await navigator.clipboard.writeText(url); toast('Link copiado. Cole na conversa com seu amigo.'); }
+    } else if (act === 'tirar') {
+      if (!confirm(`Tirar ${el.dataset.nome} do jogo? A conta para de funcionar. Os registros continuam na planilha.`)) return;
+      await api.call('removerJogador', { jogador: el.dataset.id });
+      toast(`${esc(el.dataset.nome)} saiu do jogo.`);
+      await atualizar(true);
     } else if (act === 'passo') {
       const inp = el.parentElement.querySelector('input'), casas = Number(el.dataset.casas);
       const base = toNum(inp.value) ?? (inp.name === 'sono' ? 7 : 0);
@@ -1077,10 +1205,10 @@ document.addEventListener('click', async (e) => {
       await guardarLista('pratos', 'removerPrato', { nome: el.dataset.nome }, 'Prato apagado.');
     } else if (act === 'r-pulei') {
       fecharFolha();
-      await registrar({ marca: marcaDe(el.dataset.tipo) }, 'Tudo bem. Coma proteína na próxima.');
+      await registrar({ marca: { ...marcaDe(el.dataset.tipo), [`pulou_${el.dataset.tipo}`]: 1 } }, 'Tudo bem. Coma proteína na próxima.');
     } else if (act === 'r-treino') {
       fecharFolha();
-      await registrar({ definir: { treino: el.dataset.v } }, `${el.dataset.v} registrado.`);
+      await registrar({ definir: { treino: el.dataset.v }, ...(el.dataset.v === 'Descanso' ? {} : { marca: marcaDe('treino') }) }, `${el.dataset.v} registrado.`);
     } else if (act === 'ligar-avisos') {
       el.disabled = true;
       try { await avisos.ligar(); festejar(); toast('Avisos ligados.'); } finally { await verAvisos(); }
@@ -1094,7 +1222,7 @@ document.addEventListener('click', async (e) => {
       const r = await api.call('ping');
       toast(`Funcionando. Hora da planilha: ${esc(r.hora)}.`);
     } else if (act === 'sair') {
-      if (api.outbox().length && !confirm('Há registros esperando envio. Sair mesmo assim? Eles serão enviados quando você entrar de novo.')) return;
+      if (api.outbox().length && !confirm('Há registros esperando envio. Sair mesmo assim? Eles ficam guardados neste aparelho e serão enviados quando você entrar de novo.')) return;
       await avisos.desligar().catch(() => {});
       await api.sair();
       api.clearCache();
@@ -1126,7 +1254,7 @@ document.addEventListener('click', async (e) => {
       verFoto(el.dataset.id, el.dataset.row);
     } else if (act === 'resumo') {
       const txt = resumoClaude();
-      try { await navigator.clipboard.writeText(txt); toast('Resumo copiado. Cole na conversa com o Claude.'); }
+      try { await navigator.clipboard.writeText(txt); toast(D.amigo ? 'Resumo copiado.' : 'Resumo copiado. Cole na conversa com o Claude.'); }
       catch { prompt('Copie o resumo:', txt); }
     } else if (act === 'atualizar') {
       await atualizar();
@@ -1174,11 +1302,35 @@ document.addEventListener('submit', async (e) => {
   if (daTela) sujo = false;
   try {
     if (tipo === 'entrar') {
-      await api.entrar(f.senha.value);
+      await api.entrar(f.usuario.value, f.senha.value);
       D = null;
+      diaSel = null;
       telaAtual = null;
       render();
       await atualizar(true);
+    }
+    if (tipo === 'convite') {
+      await api.aceitarConvite({ codigo: f.dataset.codigo, nome: f.nome?.value.trim(), usuario: f.usuario?.value.trim(), avatar: f.avatar?.value, senha: f.senha.value });
+      D = null;
+      diaSel = null;
+      telaAtual = null;
+      location.hash = '#/jogo';
+      await atualizar(true);
+    }
+    if (tipo === 'nome') await salvarPerfil({ nome: f.nome.value.trim(), avatar: f.avatar.value }, 'Perfil salvo.');
+    if (tipo === 'perfil') {
+      const c = calcularMetas({ altura: toNum(f.altura.value), peso: toNum(f.peso.value), idade: toNum(f.idade.value), sexo: f.sexo.value, objetivo: f.objetivo.value, pesoMeta: toNum(f.pesoMeta.value) });
+      const primeira = !D.temPlano;
+      await salvarPerfil({ nome: D.eu.nome, avatar: D.eu.avatar, perfil: c }, c.aviso || `${OBJETIVOS[c.objetivo]}: ${int(c.kcal)} kcal e ${c.proteina} g de proteína por dia.`);
+      if (primeira) location.hash = '#/jogo';
+    }
+    if (tipo === 'metas') {
+      const kcal = toNum(f.kcal.value), proteina = toNum(f.proteina.value), passos = toNum(f.passos.value);
+      const minimo = { m: 1500, f: 1200 }[D.perfil.sexo] ?? 1350;
+      if (!(kcal >= minimo && kcal <= 6000)) throw new Error(`Use ${int(minimo)} calorias ou mais. Abaixo disso, só com acompanhamento.`);
+      if (!(proteina >= 30 && proteina <= 300)) throw new Error('Confira a proteína, em gramas.');
+      if (!(passos >= 1000 && passos <= 40000)) throw new Error('Confira os passos.');
+      await salvarPerfil({ nome: D.eu.nome, avatar: D.eu.avatar, perfil: { ...D.perfil, kcal, proteina, passos } }, 'Metas salvas.');
     }
     if (tipo === 'rotina') await salvarRotina(f);
     if (tipo === 'r-outra') {
@@ -1244,8 +1396,16 @@ document.addEventListener('submit', async (e) => {
   }
 });
 
+async function salvarPerfil(p, msg) {
+  await api.call('salvarPerfil', p);
+  Object.assign(D.eu, { nome: p.nome, avatar: p.avatar, novo: false });
+  await atualizar(true);
+  render();
+  toast(esc(msg));
+}
+
 function conferirPeso(peso) {
-  if (peso !== null && !(peso >= 40 && peso <= 250)) throw new Error('Peso fora do normal. Confira o número (use vírgula: 117,4).');
+  if (peso !== null && !(peso >= 35 && peso <= 300)) throw new Error('Peso fora do normal. Confira o número (use vírgula: 117,4).');
 }
 
 async function registrarPeso(f) {
@@ -1284,7 +1444,8 @@ async function salvarDia(f) {
   const { marca, ...campos } = payload;
   D.estado ||= {};
   api.aplicarMarcas(D.estado, { data: diaSel, marca });
-  Object.assign(dia(D, diaSel), campos, r.naFila ? {} : { media: r.media });
+  Object.assign(dia(D, diaSel), campos, r.naFila || D.amigo ? {} : { media: r.media });
+  if (D.amigo) recalcMedias(D.diario);
   api.setCache(D);
   toast(r.naFila ? 'Sem internet: salvo na fila.' : `Dia salvo.${r.media ? ' Média: ' + num(r.media) + ' kg' : ''}`);
   render();

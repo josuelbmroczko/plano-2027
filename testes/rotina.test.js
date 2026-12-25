@@ -71,6 +71,17 @@ test('quem sumiu recebe um aviso só', () => {
   assert.deepEqual(ids(avisosDoDia(D, estadoDe(D), D0)), ['retorno']);
 });
 
+test('quem só anota água, treino ou horário não sumiu: avisos de comida e água continuam', () => {
+  const casos = [(D) => { D.diario.find((d) => d.data === '2027-02-09').agua = 1; }, (D) => { D.diario.find((d) => d.data === '2027-02-09').treino = 'Caminhada'; }, (D) => { D.estado.marcas = { '2027-02-09': { almoco: 750 } }; }];
+  casos.forEach((usar) => {
+    const D = dados('2027-02-06');
+    assert.deepEqual(ids(avisosDoDia(D, estadoDe(D), D0)), ['retorno']);
+    usar(D);
+    const l = ids(avisosDoDia(D, estadoDe(D), D0));
+    assert.ok(l.includes('almoco') && l.some((x) => x.startsWith('agua')), l.join());
+  });
+});
+
 test('aprende o horário real depois de 4 registros, com limite de 90 min', () => {
   const D = dados();
   const set = (n, m) => { D.estado.marcas = {}; ['2027-02-09', '2027-02-08', '2027-02-05', '2027-02-04'].slice(0, n).forEach((d) => { D.estado.marcas[d] = { almoco: m }; }); return horarios(estadoDe(D), D0).almoco; };

@@ -1,8 +1,10 @@
 // Fala com a planilha (Apps Script) ou com o modo demonstração.
 import { CARDAPIO, CONFIG, PLANO, MESES, DESAFIOS, ITENS, START, FDS, ajusteFds } from './data.js';
 import { ymd, parse, addDays, daysInMonth } from './util.js';
+import { abrirSala, montar, recalcMedias } from './amigo.js';
+import { placar, sorte } from './jogo.js';
 
-const K = { cfg: 'p27_cfg', cache: 'p27_cache', outbox: 'p27_outbox', demo: 'p27_demo', modo: 'p27_modo' };
+const K = { cfg: 'p27_cfg', cache: 'p27_cache', outbox: 'p27_outbox', demo: 'p27_demo', modo: 'p27_modo', quem: 'p27_quem' };
 
 export class ApiError extends Error {
   constructor(msg, code) {
@@ -23,7 +25,7 @@ export function setCfg(c) {
    direto:   URL e token digitados neste aparelho (jeito antigo, ainda funciona)
    demo:     dados de exemplo */
 
-export const sessao = { configurado: false, logado: false, push: null, faltando: [], planilha: '' };
+export const sessao = { configurado: false, logado: false, jogador: null, push: null, faltando: [], planilha: '' };
 
 export function modo() {
   if (localStorage.getItem(K.modo) === 'servidor') return 'servidor';
@@ -39,18 +41,24 @@ export function precisaEntrar() {
 
 /** Pergunta ao servidor como ele está. Devolve true se a origem dos dados mudou. */
 export async function verSessao() {
-  const antes = modo();
+  const antes = modo() + conta();
   let res;
   try { res = await fetch('/api/sessao', { cache: 'no-store' }); } catch { return false; } // sem internet: segue como estava
   if (res.status === 404) localStorage.removeItem(K.modo); // site sem servidor (só os arquivos)
-  if (!res.ok) return modo() !== antes;
+  if (!res.ok) return modo() + conta() !== antes;
   let s;
   try { s = await res.json(); } catch { return false; }
   Object.assign(sessao, s);
   if (s.configurado) localStorage.setItem(K.modo, 'servidor');
   else localStorage.removeItem(K.modo);
+  if (s.logado) localStorage.setItem(K.quem, s.jogador);
   if (s.logado) setCfg({ planilha: s.planilha || getCfg().planilha }); // o token não precisa mais ficar neste aparelho
-  return modo() !== antes;
+  return modo() + conta() !== antes;
+}
+
+/** Conta usada por último neste aparelho. */
+function conta() {
+  return localStorage.getItem(K.quem) || 'dono';
 }
 
 async function pedir(url, method, corpo) {
@@ -67,8 +75,17 @@ async function pedir(url, method, corpo) {
   return j.data;
 }
 
-export async function entrar(senha) {
-  await pedir('/api/sessao', 'POST', { senha });
+export async function entrar(usuario, senha) {
+  await pedir('/api/sessao', 'POST', { usuario, senha });
+  if (await verSessao()) clearCache(); // entrou outra pessoa: os dados guardados são de quem saiu
+}
+export async function jogo(corpo) {
+  if (modo() !== 'servidor') throw new ApiError('Isso funciona com a planilha conectada pela Vercel.', 'API');
+  return pedir('/api/jogo', 'POST', corpo);
+}
+export async function aceitarConvite(p) {
+  await pedir('/api/jogo', 'POST', { acao: 'aceitar', ...p });
+  clearCache();
   await verSessao();
 }
 export async function sair() {
@@ -97,13 +114,16 @@ export function clearCache() {
 
 /* ---------- Fila de envios feitos sem internet ---------- */
 
+// Cada conta tem a sua fila: registro de uma pessoa nunca é enviado como se fosse de outra
+const filaDe = () => (conta() === 'dono' ? K.outbox : `${K.outbox}:${conta()}`);
+
 const ENFILERAVEIS = ['saveDay', 'addDay', 'salvarRotina', 'salvarAlimento', 'removerAlimento', 'salvarPrato', 'removerPrato', 'addPrice', 'setChallenge', 'setMonthChallenge', 'saveMeasures', 'setBudget'];
 
 export function outbox() {
-  try { return JSON.parse(localStorage.getItem(K.outbox)) || []; } catch { return []; }
+  try { return JSON.parse(localStorage.getItem(filaDe())) || []; } catch { return []; }
 }
 function setOutbox(list) {
-  localStorage.setItem(K.outbox, JSON.stringify(list));
+  localStorage.setItem(filaDe(), JSON.stringify(list));
 }
 
 let enviando = null;
@@ -132,6 +152,7 @@ async function enviarFila() {
 /* ---------- Chamada principal ---------- */
 
 export async function call(action, payload = {}) {
+  if (action === 'bootstrap') return ajeitar(await (isDemo() ? demo : remote)(action, payload));
   if (isDemo()) return demo(action, payload);
   // Com coisa na fila, entra atrás dela para a ordem não trocar
   if (outbox().length && ENFILERAVEIS.includes(action)) await flushOutbox();
@@ -147,6 +168,12 @@ export async function call(action, payload = {}) {
     }
     throw e;
   }
+}
+
+/** Conta de amigo chega resumida e é montada aqui. Sem a Vercel no meio, o placar também. */
+function ajeitar(D) {
+  if (D.sala) { D.placar = placar(abrirSala(D.sala), hoje()); delete D.sala; }
+  return D.amigo ? montar(D) : D;
 }
 
 async function remote(action, payload) {
@@ -201,7 +228,7 @@ export function aplicarMarcas(estado, p) {
   estado.marcas ||= {};
   estado.usos ||= {};
   const m = (estado.marcas[p.data] ||= {});
-  Object.entries(p.marca || {}).forEach(([k, v]) => { m[k] ??= v; });
+  Object.entries(p.marca || {}).forEach(([k, v]) => { if (k === 'metaAgua') m[k] = v; else m[k] ??= v; });
   (p.desmarca || []).forEach((k) => delete m[k]);
   if (p.usou) estado.usos[p.usou] = (estado.usos[p.usou] || 0) + 1;
 }
@@ -284,18 +311,33 @@ function seedDemo() {
   compra('2027-02-09', 'Diversos (hortifruti)', 'Feira', 1, 210);
   const s = {
     config: { ...CONFIG }, plano, diario, desafios, medidas, itens, precos: [],
-    orcamento: { mensal: 800, tolerancia: 0.1 }, fotos: [], nextRow: 2, fds: FDS, cardapio: CARDAPIO, estado: { rotina: {}, marcas: {}, usos: {} },
+    orcamento: { mensal: 800, tolerancia: 0.1 }, fotos: [], nextRow: 2, fds: FDS, cardapio: CARDAPIO, estado: { rotina: {}, marcas: marcasDemo(), usos: {} },
+    eu: { id: 'dono', nome: 'Você', avatar: '🦊' }, historico: [],
   };
   precos.forEach((p) => addPriceDemo(s, p));
   return s;
 }
 
-function recalcMedias(diario) {
-  diario.forEach((d, i) => {
-    if (d.peso === null) { d.media = null; return; }
-    const janela = diario.slice(Math.max(0, i - 6), i + 1).map((x) => x.peso).filter((x) => x !== null);
-    d.media = Math.round((janela.reduce((a, b) => a + b, 0) / janela.length) * 10) / 10;
-  });
+function marcasDemo() {
+  const m = {};
+  for (let i = 0; i < 40; i++) {
+    const data = addDays(START, i), n = sorte(data);
+    const x = { cafe: 455, almoco: 750 + (n % 40), ok_cafe: 1, ok_almoco: 1 };
+    if (n % 3) Object.assign(x, { jantar: 1205, ok_jantar: 1, fechar: 1320, ok_fechar: 1 });
+    m[data] = x;
+  }
+  return m;
+}
+
+/** Dois adversários de mentira para a demonstração. */
+function salaDemo() {
+  const alvo = { metaKcal: 1900, metaProt: 110, metaPassos: 7000, metaAgua: 2.25 };
+  return [['demo1', 'Bia', '🐸', 78], ['demo2', 'Rafa', '🐯', 64]].map(([id, nome, avatar, garra]) => ({ id, nome, avatar, metas: alvo,
+    dias: Array.from({ length: 41 }, (_, i) => {
+      const data = addDays(START, i), fez = (k) => sorte(id + data + k) % 100 < garra;
+      const marcas = { cafe: 460, almoco: 750, ...(fez('h') ? { ok_cafe: 1, ok_almoco: 1 } : {}), ...(fez('j') ? { jantar: 1200, fechar: 1310 } : {}) };
+      return { data, ...alvo, pesou: fez('p'), kcal: 1800, proteina: fez('g') ? 112 : 70, passos: fez('c') ? 7400 : 3500, treino: fez('t') ? 'Caminhada' : '', agua: fez('a') ? 2.25 : 1.25, sono: 7, marcas };
+    }) }));
 }
 
 function recalcPlano(s) {
@@ -333,7 +375,7 @@ async function demo(action, p) {
     case 'ping': return { pong: true, demo: true };
     case 'bootstrap':
       recalcPlano(s);
-      return JSON.parse(JSON.stringify({ fds: FDS, cardapio: CARDAPIO, ...s, fotos: s.fotos.map(({ dataUrl, ...f }) => f), lidoEm: new Date().toISOString() }));
+      return JSON.parse(JSON.stringify({ fds: FDS, cardapio: CARDAPIO, placar: placar(salaDemo(), hoje()), ...s, fotos: s.fotos.map(({ dataUrl, ...f }) => f), lidoEm: new Date().toISOString() }));
     case 'saveDay': {
       const d = s.diario.find((x) => x.data === p.data);
       if (!d) throw new ApiError('O diário vai de 01/01/2027 a 31/12/2027.');
@@ -354,6 +396,12 @@ async function demo(action, p) {
     case 'removerAlimento': s.alimentos = semNome(s.alimentos, p.nome); return pronto({});
     case 'salvarPrato': s.pratos = comNome(s.pratos, p); return pronto({});
     case 'removerPrato': s.pratos = semNome(s.pratos, p.nome); return pronto({});
+    case 'salvarPerfil': Object.assign(s.eu, { nome: p.nome, avatar: p.avatar }); return pronto({});
+    case 'registrarAjuste':
+      s.estado.vistos = p.vistos;
+      if (p.texto) (s.historico ||= []).unshift({ quando: new Date().toISOString(), oque: 'O app se ajustou a você', detalhe: p.texto });
+      return pronto({});
+    case 'criarConvite': case 'removerJogador': throw new ApiError('Isso funciona com a planilha conectada.', 'API');
     case 'salvarRotina': s.estado.rotina = p.rotina; return pronto({});
     case 'addPrice': return pronto(addPriceDemo(s, p));
     case 'deletePrice': s.precos = s.precos.filter((x) => x.row !== p.row); return pronto({ removido: p.row });

@@ -5,6 +5,11 @@ import { addDays, diffDays, avg, parse, daysInMonth } from './util.js';
 
 export const FIM = '2027-12-31';
 
+/** Primeiro dia da pessoa no plano: 1º de janeiro, ou quando a conta do amigo foi criada. */
+export function inicioDe(D) {
+  return D.perfil?.desde > START ? D.perfil.desde : START;
+}
+
 export function dia(D, data) {
   const i = diffDays(data, START);
   return i >= 0 && i < D.diario.length ? D.diario[i] : null;
@@ -12,6 +17,13 @@ export function dia(D, data) {
 
 export function registrado(d) {
   return !!d && (d.peso !== null || d.kcal !== null || d.passos !== null || d.proteina !== null);
+}
+
+/** A pessoa usou o app neste dia? Vale qualquer registro, mesmo só água, treino, sono ou o horário de uma refeição. */
+export function presente(D, d) {
+  if (!d) return false;
+  const marcas = D.estado?.marcas?.[d.data] || {};
+  return registrado(d) || d.agua > 0 || d.sono > 0 || !!d.treino || Object.keys(marcas).some((k) => k !== 'metaAgua');
 }
 
 export function planoDoMes(D, data) {
@@ -93,8 +105,8 @@ export function alertas(D, hoje) {
 
   if (hoje >= START && hoje <= FIM) {
     const ontem = addDays(hoje, -1);
-    const ultimoReg = [...D.diario].reverse().find((d) => d.data <= hoje && registrado(d));
-    const semRegistro = ultimoReg ? diffDays(hoje, ultimoReg.data) : diffDays(hoje, START) + 1;
+    const ultimoReg = [...D.diario].reverse().find((d) => d.data <= hoje && presente(D, d));
+    const semRegistro = ultimoReg ? diffDays(hoje, ultimoReg.data) : diffDays(hoje, inicioDe(D)) + 1;
     if (semRegistro >= 3) add('perigo', `${semRegistro} dias sem registrar`, 'Não precisa preencher os dias que passaram. Comece pelo de hoje.', 'sumi');
     else if (semRegistro === 2) add('atencao', 'Ontem ficou sem registro', 'Regra: nunca falhar dois dias seguidos. Registre hoje, nem que seja só o peso.', 'sumi');
 
@@ -107,7 +119,7 @@ export function alertas(D, hoje) {
     const mHoje = mediaAte(D, hoje);
     const m7 = mediaAte(D, addDays(hoje, -7));
     const m21 = mediaAte(D, addDays(hoje, -21));
-    const diasDesdeInicio = diffDays(hoje, START);
+    const diasDesdeInicio = diffDays(hoje, inicioDe(D));
     if (mHoje && m7 && mHoje.media - m7.media >= 0.5) add('atencao', 'A média de peso subiu esta semana', `Subiu ${(mHoje.media - m7.media).toFixed(1).replace('.', ',')} kg em 7 dias. Pode ser água ou sal; confira o que mudou.`, 'subiu');
     if (diasDesdeInicio >= 35 && mHoje && m7 && m7.media - mHoje.media > 1.5) add('perigo', 'Perdendo peso rápido demais', 'Mais de 1,5 kg em uma semana depois do primeiro mês. Coma até a meta de calorias e procure a UBS se continuar.', 'rapido');
     if (diasDesdeInicio >= 28 && mHoje && m21 && m21.media - mHoje.media < 0.3) {
@@ -119,7 +131,7 @@ export function alertas(D, hoje) {
     if (mHoje && meta && mHoje.media <= meta.metaPeso) add('bom', 'Dentro da meta', `Média ${fmt(mHoje.media)} kg, abaixo da meta de hoje (${fmt(meta.metaPeso)} kg).`, null);
 
     // Fim de semana: bebida e besteira
-    const f = fimDeSemana(D, hoje);
+    const f = D.amigo ? { dosesFds: 0 } : fimDeSemana(D, hoje);
     if (f.ehFds && f.dosesHoje > f.limiteDia) add('perigo', 'Passou do limite de doses hoje', `${fmtN(f.dosesHoje)} doses; o combinado é até ${f.limiteDia} por dia. Daqui pra frente, só água ou cerveja zero.`, 'bebida');
     else if (f.ehFds && f.dosesFds > f.limiteFds) add('atencao', 'Fim de semana acima do limite de doses', `${fmtN(f.dosesFds)} doses desde sexta; o limite é ${f.limiteFds}.`, 'bebida');
     const w = parse(hoje).getDay();

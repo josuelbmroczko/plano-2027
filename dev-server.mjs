@@ -8,7 +8,7 @@ if (existsSync('.env')) process.loadEnvFile('.env');
 const PORTA = Number(process.env.PORT) || 8790;
 const TIPOS = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.woff2': 'font/woff2', '.webmanifest': 'application/manifest+json' };
 const PASTAS = /^\/(js|css|icons|fonts)\/[\w.-]+$|^\/(index\.html|sw\.js|manifest\.webmanifest)$/;
-const FUNCOES = ['sessao', 'planilha', 'push', 'avisos'];
+const FUNCOES = ['sessao', 'planilha', 'push', 'avisos', 'jogo'];
 
 createServer(async (req, res) => {
   const url = new URL(req.url, `http://localhost:${PORTA}`);

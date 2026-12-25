@@ -2,12 +2,13 @@
 // Usado no celular e no servidor (api/avisos.js). Não pode depender de tela nem de localStorage.
 import { START, CARDAPIO } from './data.js';
 import { addDays, diffDays, parse, daysInMonth } from './util.js';
-import { FIM, dia, registrado, planoDoMes, desafioDaSemana, fimDeSemana } from './rules.js';
+import { FIM, dia, inicioDe, presente, planoDoMes, desafioDaSemana, fimDeSemana } from './rules.js';
+import { avisoMissoes, diasDe, metasDe, resumo } from './jogo.js';
 
 export const ROTINA_PADRAO = {
   acordar: '07:00', cafe: '07:30', almoco: '12:30', lanche: '16:00', treino: '18:30', jantar: '20:00', dormir: '23:00',
   diasTreino: [1, 3, 5], atrasoFds: 60, metaAgua: 2.5, intervaloAgua: 120, aprender: true,
-  avisos: { peso: true, refeicoes: true, agua: true, treino: true, fechar: true, sono: true, fds: true, desafio: true },
+  avisos: { peso: true, refeicoes: true, agua: true, treino: true, fechar: true, sono: true, fds: true, desafio: true, jogo: true },
   modo: { data: '', id: 'normal' },
 };
 
@@ -37,7 +38,7 @@ export function estadoDe(D) {
   const r = e.rotina || {};
   return {
     rotina: { ...ROTINA_PADRAO, ...r, avisos: { ...ROTINA_PADRAO.avisos, ...r.avisos } },
-    marcas: e.marcas || {}, usos: e.usos || {},
+    marcas: e.marcas || {}, usos: e.usos || {}, vistos: e.vistos || {},
   };
 }
 
@@ -177,8 +178,8 @@ export function diaDificil(D, hoje) {
 }
 
 export function diasSemRegistro(D, hoje) {
-  const ult = [...D.diario].reverse().find((d) => d.data < hoje && registrado(d));
-  return ult ? diffDays(hoje, ult.data) - 1 : Math.max(0, diffDays(hoje, START));
+  const ult = [...D.diario].reverse().find((d) => d.data < hoje && presente(D, d));
+  return ult ? diffDays(hoje, ult.data) - 1 : Math.max(0, diffDays(hoje, inicioDe(D)));
 }
 
 const litros2 = (n) => String(Math.round(n * 100) / 100).replace('.', ',');
@@ -254,7 +255,7 @@ export function avisosDoDia(D, E, data, previa = false) {
   const n = parse(data).getDate();
 
   // Sumiu por 2 dias ou mais: um único aviso por dia, sem bronca.
-  if (diasSemRegistro(D, data) >= 2 && !registrado(d)) {
+  if (diasSemRegistro(D, data) >= 2 && !presente(D, d)) {
     add('peso', 'retorno', h.almoco + 45, 'Recomeçar é simples', 'Registre só uma coisa hoje. Os dias em branco não importam.');
     return L;
   }
@@ -284,6 +285,11 @@ export function avisosDoDia(D, E, data, previa = false) {
   add('sono', 'sono', h.dormir - 25, 'Hora de largar a tela', 'Dormir bem segura a fome de amanhã.');
 
   const f = fimDeSemana(D, data);
+  if (D.eu && lig.jogo) {
+    const a = avisoMissoes(resumo(diasDe(D, E.rotina), data, D.eu.id, metasDe(D, E.rotina, data)));
+    if (a) add('jogo', 'missoes', h.fechar - 100, a.titulo, a.corpo, { url: '/#/jogo' });
+  }
+  if (D.amigo) return arrumar(L); // o resto é do plano do dono: bebida, marmita e desafios do mês
   if (w === 5 || (modo === 'festa' && f.ehFds)) add('fds', 'fds', 1020, 'Decida antes quanto vai beber', `Combinado: até ${f.limiteDia} doses por dia e ${f.limiteFds} no fim de semana.`);
   if (w === 0) add('fds', 'marmita', 1020, 'Prepare a semana', 'Deixar 3 almoços prontos hoje resolve metade da semana.');
   const dd = diaDificil(D, data);
@@ -291,7 +297,22 @@ export function avisosDoDia(D, E, data, previa = false) {
 
   if ([1, 8, 15, 22].includes(n)) add('desafio', 'desafio', h.cafe + 60, 'Desafio novo da semana', desafioDaSemana(D, data).texto);
   if (n === daysInMonth(data)) add('desafio', 'medidas', h.cafe + 60, 'Dia das medidas e da foto', 'Leva 5 minutos e mostra o que a balança não mostra.', { url: '/#/progresso' });
+  return arrumar(L);
+}
+
+function arrumar(L) {
   return L.map((x) => ({ ...x, hora: Math.min(1430, x.hora) })).sort((a, b) => a.hora - b.hora);
+}
+
+/** Horários que o app mudou sozinho desde a última vez, para mostrar no histórico. */
+export function ajustes(E, data) {
+  const tipo = ehFds(data) ? 'fds' : 'util', h = horarios(E, data);
+  const antes = E.vistos[tipo], agora = Object.fromEntries(['peso', ...Object.keys(REFEICOES)].map((id) => [id, h[id]]));
+  const nome = (id) => REFEICOES[id] || 'Pesagem';
+  const mudou = !antes || !E.rotina.aprender ? [] : Object.keys(agora).filter((id) => habito(E, id, data) !== null && Math.abs(agora[id] - antes[id]) >= 10);
+  if (antes && !mudou.length) return null;
+  return { vistos: { ...E.vistos, [tipo]: antes ? { ...antes, ...Object.fromEntries(mudou.map((id) => [id, agora[id]])) } : agora },
+    texto: mudou.map((id) => `${nome(id)} de ${relogio(antes[id])} para ${relogio(agora[id])}`).join(', ') + (mudou.length ? ` ${tipo === 'fds' ? 'no fim de semana' : 'nos dias de semana'}, porque é quando você costuma fazer` : '') };
 }
 
 /** Avisos que já deram a hora, ainda estão na janela e não foram enviados hoje. */

@@ -187,7 +187,7 @@ h3 { font-weight: 650; }
 [data-fase=tarde] { --ceu-1: #7a3b63; --ceu-2: #ee8a55; --morro: #1f4034; }
 [data-fase=noite] { --ceu-1: #111c36; --ceu-2: #33497a; --morro: #15302a; }
 .topo { transition: background .6s; }
-[data-tela=hoje] .topo { background: var(--ceu-1); }
+[data-tela=hoje] .topo, [data-tela=jogo] .topo { background: var(--ceu-1); }
 .ceu { margin: -12px -12px 16px; background: linear-gradient(var(--ceu-1), var(--ceu-2) 220px); color: #fff; }
 .arco { display: block; width: 100%; max-height: 250px; margin-bottom: -1px; }
 .trilha { fill: none; stroke: #fff; stroke-opacity: .5; stroke-width: 1.5; stroke-dasharray: 1 5; stroke-linecap: round; }
@@ -383,3 +383,132 @@ input[type=range] { padding: 0; border: 0; background: none; accent-color: var(-
 .btn:disabled { opacity: .55; cursor: wait; }
 .modal-box:has(.bloco-analise) > img { max-height: 42vh; object-fit: contain; background: var(--borda); }
 .evolucao .mini-btn { margin-left: 0; }
+
+/* ---------- Jogo: a montanha da semana ---------- */
+.serra { margin: -12px -12px 16px; background: linear-gradient(var(--ceu-1), var(--ceu-2) 240px); color: #fff; }
+.montanha { display: block; width: 100%; margin-bottom: -1px; }
+.montanha .longe { fill: var(--morro); opacity: .28; }
+.montanha .pedra { fill: #5d6f69; }
+[data-fase=noite] .montanha .pedra { fill: #3c4a56; }
+[data-fase=manha] .montanha .pedra, [data-fase=tarde] .montanha .pedra { fill: #6b5a5e; }
+.montanha .neve { fill: #fff; opacity: .92; }
+.montanha .chao-m { fill: var(--morro); }
+.montanha .caminho { fill: none; stroke: #fff; stroke-opacity: .55; stroke-width: 2; stroke-dasharray: 1 6; stroke-linecap: round; stroke-linejoin: round; }
+.cume path { fill: none; stroke: #fff; stroke-width: 2; }
+.cume .pano { fill: var(--sol); stroke: none; }
+.montanha text { fill: #fff; font: 700 11px/1 var(--titulo); }
+.alpinista circle { fill: #fff; stroke: #ffffff80; stroke-width: 3; }
+.alpinista.eu circle { stroke: var(--sol); stroke-width: 3.5; }
+.alpinista .bicho { font-size: 17px; text-anchor: middle; dominant-baseline: central; }
+.alpinista .quem { paint-order: stroke; stroke: #16242bb3; stroke-width: 3px; stroke-linejoin: round; font-size: 12px; }
+.alpinista tspan { font-size: 11px; }
+
+.linha-titulo { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.linha-titulo h3, .linha-titulo h2 { margin-top: 0; }
+.fogo { font-family: var(--titulo); font-weight: 700; font-size: 20px; filter: grayscale(1); opacity: .7; }
+.fogo.aceso { filter: none; opacity: 1; }
+
+.placar, .missoes, .origem, .medalhas, .mural { list-style: none; margin: 0; padding: 0; }
+.placar li { display: grid; grid-template-columns: 26px 38px 1fr auto; gap: 8px; align-items: center; padding: 10px 0; border-bottom: 1px solid var(--borda); }
+.placar li.eu { background: var(--fundo); margin: 0 -10px; padding: 10px; border-radius: 12px; border-bottom-color: transparent; }
+.placar .pos { font-family: var(--titulo); font-weight: 700; font-size: 18px; }
+.avatar { font-size: 26px; line-height: 1; }
+.placar .m { text-align: right; font-variant-numeric: tabular-nums; }
+.placar .m b { font-family: var(--titulo); font-size: 19px; }
+.placar .mini-btn { grid-column: 3 / -1; justify-self: start; margin: 0; min-height: 40px; padding: 4px 14px; font-size: 14px; color: var(--texto); }
+
+.placar-hoje { display: grid; grid-template-columns: repeat(3, 1fr); text-align: center; color: inherit; text-decoration: none; margin-bottom: 12px; }
+.placar-hoje div + div { border-left: 1px solid var(--borda); }
+.placar-hoje b { font-family: var(--titulo); font-size: 25px; line-height: 1.2; font-variant-numeric: tabular-nums; }
+.missoes button { display: grid; grid-template-columns: 28px 1fr auto; gap: 12px; align-items: center; width: 100%; min-height: 50px; padding: 8px 0; border: 0; border-top: 1px solid var(--borda); background: none; color: var(--texto); font: inherit; text-align: left; }
+.missoes button:not(:disabled) { cursor: pointer; }
+.missoes i { width: 28px; height: 28px; border-radius: 50%; background: radial-gradient(closest-side, var(--card) 68%, transparent 70%), conic-gradient(var(--sol) calc(var(--k) * 360deg), var(--borda) 0); display: grid; place-items: center; }
+.missoes .feita i { background: var(--sol); }
+.missoes .feita i::after { content: ""; width: 7px; height: 12px; margin-top: -3px; border: solid #3d2a05; border-width: 0 3px 3px 0; transform: rotate(45deg); }
+.missoes b { font-family: var(--titulo); font-size: 15px; color: var(--muted); }
+.missoes .feita span { color: var(--muted); }
+.bau-pronto { width: 100%; background: var(--sol); color: #3d2a05; font-size: 18px; margin-top: 8px; animation: chamar 1.6s ease-in-out 3; }
+@keyframes chamar { 0%, 60%, 100% { transform: none; } 70% { transform: rotate(-1.5deg) scale(1.02); } 80% { transform: rotate(1.5deg) scale(1.02); } }
+
+.origem li { display: grid; grid-template-columns: 1fr 70px 64px; gap: 10px; align-items: center; padding: 5px 0; font-size: 15px; }
+.origem i { height: 8px; border-radius: 4px; background: linear-gradient(90deg, var(--sol) calc(var(--k) * 100%), var(--fundo) 0); }
+.origem b { text-align: right; font-weight: 500; font-size: 14px; font-variant-numeric: tabular-nums; }
+.origem .zero { color: var(--muted); }
+.trilho.alto { height: 14px; border-radius: 7px; margin: 4px 0 10px; }
+.trilho.alto i { background: var(--sol); }
+.colecao { display: grid; grid-template-columns: repeat(auto-fill, minmax(74px, 1fr)); gap: 8px; }
+.colecao div { text-align: center; padding: 10px 2px 8px; border-radius: 12px; background: var(--fundo); }
+.colecao span { font-size: 28px; line-height: 1.2; display: block; }
+.colecao .falta span { color: var(--muted); opacity: .45; font-family: var(--titulo); }
+.colecao .raro, .bau.raro .achado { background: var(--info); }
+.colecao .lendario, .bau.lendario .achado { background: #f2b33d59; }
+.medalhas li { display: grid; grid-template-columns: 40px 1fr; gap: 12px; align-items: center; padding: 9px 0; }
+.medalhas li > span { font-size: 30px; }
+.medalhas .falta > span { filter: grayscale(1); opacity: .5; }
+.medalhas .trilho i { background: var(--sol); }
+.mural li { display: grid; grid-template-columns: 32px 1fr auto; gap: 10px; align-items: center; padding: 8px 0; border-bottom: 1px solid var(--borda); }
+.mural li:last-child { border-bottom: 0; }
+.mural p { margin: 0; font-size: 15px; } .mural time { color: var(--muted); font-size: 13px; } .mural .avatar { font-size: 22px; }
+.avatares { display: grid; grid-template-columns: repeat(6, 1fr); gap: 8px; }
+.avatares input { position: absolute; opacity: 0; width: 1px; height: 1px; min-height: 0; }
+.avatares span { display: grid; place-items: center; font-size: 27px; min-height: 50px; border-radius: 12px; border: 2px solid transparent; background: var(--fundo); cursor: pointer; }
+.avatares input:checked + span { border-color: var(--sol); }
+.avatares input:focus-visible + span { outline: 3px solid var(--sol); }
+
+.bau { text-align: center; padding: 8px 0 12px; }
+.bau h2 { padding: 0; }
+.caixa { font-size: 96px; line-height: 1.2; background: none; border: 0; cursor: pointer; animation: tremer .9s ease-in-out infinite; }
+@keyframes tremer { 0%, 55%, 100% { transform: none; } 65% { transform: rotate(-7deg); } 75% { transform: rotate(7deg); } 85% { transform: rotate(-4deg); } }
+.achado { width: 150px; height: 150px; border-radius: 50%; display: grid; place-items: center; margin: 0 auto 14px; font-size: 84px; background: var(--fundo); animation: achar .55s cubic-bezier(.2, 1.6, .4, 1); }
+@keyframes achar { from { transform: scale(0) rotate(-40deg); } }
+
+.subiu { position: fixed; z-index: 45; left: 50%; bottom: 42%; pointer-events: none; font: 800 46px/1 var(--titulo); color: var(--sol); -webkit-text-stroke: 5px #17392c; paint-order: stroke fill; animation: subiu 1.3s cubic-bezier(.2, .8, .3, 1) both; }
+@keyframes subiu { 0% { opacity: 0; transform: translate(-50%, 40px) scale(.7); } 20% { opacity: 1; transform: translate(-50%, 0) scale(1.1); } 70% { opacity: 1; } 100% { opacity: 0; transform: translate(-50%, -90px) scale(1); } }
+.conquista { position: fixed; z-index: 42; top: calc(env(safe-area-inset-top) + 62px); left: 50%; transform: translateX(-50%); width: min(92vw, 380px); display: grid; grid-template-columns: 46px 1fr; column-gap: 12px; align-items: center; padding: 12px 16px; border-radius: 16px; background: #17392c; color: #fff; box-shadow: 0 8px 26px #0005; pointer-events: none; animation: conquista .4s cubic-bezier(.2, 1.4, .4, 1); transition: opacity .3s; }
+.conquista span { font-size: 36px; grid-row: 1 / 3; line-height: 1; }
+.conquista b { font: 700 18px/1.2 var(--titulo); }
+.conquista p { margin: 0; font-size: 14px; opacity: .85; }
+.conquista.sai { opacity: 0; }
+@keyframes conquista { from { opacity: 0; transform: translate(-50%, -30px); } }
+@media (prefers-color-scheme: dark) { .conquista { border: 1px solid #ffffff2e; } }
+.previa time { flex: none; }
+
+/* ---------- Montanha viva, pódio, fogueira e ficha ---------- */
+.montanha .estrelas { fill: #fff; opacity: 0; }
+[data-fase=noite] .montanha .estrelas { opacity: .85; }
+.montanha .astro-m { fill: #ffe3a3; opacity: .9; }
+[data-fase=noite] .montanha .astro-m { fill: #eef1fa; }
+.montanha .nuvens { fill: #fff; opacity: .34; }
+[data-fase=noite] .montanha .nuvens { opacity: .1; }
+.montanha .nuvens path { animation: vagar 38s ease-in-out infinite alternate; }
+.montanha .nuvens path + path { animation-duration: 52s; animation-direction: alternate-reverse; }
+@keyframes vagar { from { transform: translateX(-16px); } to { transform: translateX(34px); } }
+.montanha .mata { fill: #17392c; }
+.montanha .subido { fill: none; stroke: var(--sol); stroke-width: 3.2; stroke-linecap: round; stroke-linejoin: round; }
+.cume .pano { transform-origin: 0 -15px; animation: vento 2.4s ease-in-out infinite; }
+@keyframes vento { 50% { transform: skewY(9deg) scaleX(.86); } }
+.alpinista { cursor: pointer; }
+.fogueira .chama { fill: #ff9a3d; stroke: #ffd873; stroke-width: 2; transform-origin: 0 4px; animation: arder .7s ease-in-out infinite alternate; }
+.fogueira .lenha { fill: none; stroke: #6b4327; stroke-width: 4; stroke-linecap: round; }
+.fogueira .brilho { fill: #ffb54a; opacity: .28; animation: arder 1.1s ease-in-out infinite alternate; }
+@keyframes arder { from { transform: scale(.92, .88); } to { transform: scale(1.05, 1.12); } }
+.turma .trilho.alto i { background: linear-gradient(90deg, var(--sol), #e8743b); }
+.turma.acesa { box-shadow: inset 0 0 0 2px var(--sol); }
+
+.podio, .ficha { text-align: center; }
+.podio h2, .ficha h2 { padding: 0; }
+.podio ol { list-style: none; margin: 18px 0; padding: 0; display: flex; justify-content: center; align-items: flex-end; gap: 6px; }
+.podio li { flex: 0 1 108px; min-width: 0; }
+.podio li b { display: block; margin: 4px 0 6px; font-size: 15px; overflow-wrap: anywhere; }
+.podio li .avatar { font-size: 38px; display: block; }
+.podio li div { display: grid; align-content: start; padding-top: 10px; border-radius: 12px 12px 0 0; background: var(--fundo); height: 78px; transform-origin: bottom; animation: erguer .55s cubic-bezier(.2, 1.3, .4, 1) backwards; }
+.podio li strong { font: 800 26px/1 var(--titulo); }
+.podio li small { font-variant-numeric: tabular-nums; color: inherit; }
+.podio .p1 div { height: 132px; background: var(--sol); color: #3d2a05; animation-delay: .5s; }
+.podio .p1 .avatar { font-size: 52px; }
+.podio .p2 div { height: 100px; animation-delay: .25s; }
+@keyframes erguer { from { transform: scaleY(0); } }
+.ficha > .avatar { font-size: 72px; line-height: 1.25; display: block; margin-bottom: 6px; }
+.ficha .kpis { text-align: left; }
+@media (min-width: 720px) { .serra .chao { text-align: center; } }
+@media (prefers-reduced-motion: reduce) { .montanha *, .fogueira *, .podio div, .caixa, .achado, .bau-pronto { animation: none !important; } }

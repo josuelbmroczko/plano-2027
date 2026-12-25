@@ -16,10 +16,35 @@ export const GRUPOS = [
   { id: 'plano', nome: 'Saí do plano' },
   { id: 'peso', nome: 'Peso e metas' },
   { id: 'dinheiro', nome: 'Mercado e orçamento' },
+  { id: 'jogo', nome: 'Jogo e amigos' },
   { id: 'app', nome: 'O app ou a planilha deu problema' },
 ];
 
 export const AJUDA = {
+  jogo: {
+    grupo: 'jogo', titulo: 'Como o jogo funciona',
+    regra: 'Hábito vale metros. Peso perdido e passar fome não valem nada.',
+    passos: [
+      'Cada registro do dia sobe alguns metros: pesar, comer, beber água, andar, treinar, dormir 7 horas e fechar o dia.',
+      'Fazer no horário vale mais: até 45 minutos antes ou depois da hora que está em Meu dia e avisos.',
+      'Todo dia há 3 missões, escolhidas pelo que você já faz bem e pelo que anda faltando. Cada uma vale 10 m. As três abrem o baú: mais 20 m e um achado.',
+      'Em um dia corrido ou cansado, marque isso na tela Hoje. As missões ficam mais leves.',
+      'Com 30 m no dia, a sequência continua. Se um dia falhar, uma corda segura a sequência sozinha.',
+      'A disputa vai de segunda a domingo. Cada um joga contra as próprias metas, então corpos diferentes competem de igual para igual.',
+      'Passar da meta de água ou de passos não dá mais metros. Descansar também faz parte.',
+    ],
+  },
+  amigos: {
+    grupo: 'jogo', titulo: 'Convidar um amigo',
+    regra: 'Só quem recebe o seu link consegue criar uma conta.',
+    passos: [
+      'Em Jogo, toque em "Convidar amigo" e mande o link. Ele vale 7 dias e funciona uma vez.',
+      'A pessoa escolhe nome, usuário e senha, e o app calcula as metas dela.',
+      'No celular, peça para instalar o app e ligar os avisos em Mais > Meu dia e avisos.',
+      'Esqueceu a senha? Em Jogo, no fim da tela, toque em "Nova senha" e mande o link.',
+      'Os jogadores veem só os metros uns dos outros. Quem tem acesso à planilha vê os registros de todos: não compartilhe a planilha com os amigos.',
+    ],
+  },
   chutei: {
     grupo: 'plano', titulo: 'Comi demais / chutei o balde',
     regra: 'Um dia ruim não desfaz semanas boas. O que estraga é o segundo dia.',
@@ -188,7 +213,7 @@ export const AJUDA = {
     passos: [
       'De manhã, em jejum, depois do banheiro.',
       'Cintura na altura do umbigo; quadril na parte mais larga; braço e coxa na parte mais grossa, sempre do mesmo lado.',
-      'Fotos de frente e de lado, com a mesma luz. Use a aba Fotos do app; elas ficam privadas no seu Google Drive.',
+      'Fotos de frente e de lado, com a mesma luz. Use Mais > Fotos; elas ficam privadas no seu Google Drive.',
     ],
   },
   desafio: {
@@ -205,7 +230,7 @@ export const AJUDA = {
     passos: [
       'Marque o check-up na UBS (posto de saúde). É de graça pelo SUS.',
       'Compre: balança de banheiro digital, fita métrica e, se possível, balança de cozinha.',
-      'Tire a foto do "antes" de frente e de lado na aba Fotos.',
+      'Tire a foto do "antes" de frente e de lado em Mais > Fotos.',
       'Faça a primeira compra com a Lista de Compras e registre os preços na aba Mercado.',
       'Instale um app de passos no celular, como Google Fit ou Saúde.',
     ],
@@ -309,7 +334,7 @@ export const AJUDA = {
       'Em Mais, toque em "Copiar resumo para o Claude" e cole na conversa.',
       'Exemplos de pedido: "mude a meta de calorias de março para 1.950", "troque o desafio da semana", "adicione um campo de humor no diário", "o orçamento real é R$ 600".',
       'Mudança só na planilha (metas, desafios, itens) aparece no app na hora, depois de "Atualizar dados".',
-      'Mudança no app (telas, campos): o Claude edita os arquivos e você publica de novo na Vercel com o comando do guia.',
+      'Mudança no app (telas, campos): edite os arquivos e envie para o GitHub. O guia do projeto explica.',
     ],
   },
 };

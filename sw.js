@@ -1,10 +1,10 @@
 // Service worker: deixa o app abrir sem internet.
 // Estratégia "rede primeiro": com internet sempre pega a versão nova; sem internet usa a cópia guardada.
-const CACHE = 'plano2027-v5';
+const CACHE = 'plano2027-v6';
 const ARQUIVOS = [
   '/', '/index.html', '/css/app.css', '/manifest.webmanifest',
   '/js/app.js', '/js/api.js', '/js/rules.js', '/js/help.js', '/js/data.js', '/js/util.js',
-  '/js/rotina.js', '/js/taco.js', '/js/alimentos.js', '/js/prato.js', '/js/hoje.js', '/js/avisos.js', '/js/fisico.js', '/js/efeitos.js', '/fonts/bricolage.woff2',
+  '/js/rotina.js', '/js/taco.js', '/js/alimentos.js', '/js/prato.js', '/js/hoje.js', '/js/avisos.js', '/js/fisico.js', '/js/jogo.js', '/js/amigo.js', '/js/trilha.js', '/js/efeitos.js', '/fonts/bricolage.woff2',
   '/icons/icon-192.png', '/icons/icon-512.png',
 ];
 

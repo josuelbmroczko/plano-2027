@@ -42,7 +42,8 @@ export function correr(ms, passo, fim) {
 export function trocarTela(direcao, trocar) {
   if (!document.startViewTransition || calmo() || document.hidden) return trocar();
   document.documentElement.dataset.dir = direcao;
-  document.startViewTransition(trocar);
+  const t = document.startViewTransition(trocar);
+  [t.ready, t.finished].forEach((x) => x.catch(() => {})); // trocar de tela de novo antes de acabar é normal
 }
 
 /** Comemoração curta quando uma meta é batida. */
@@ -74,4 +75,60 @@ export function festejar() {
     if (t - t0 < 1700) requestAnimationFrame(f); else c.remove();
   };
   requestAnimationFrame(f);
+}
+
+/* ---------- Jogo: sons curtos e recompensa na tela ---------- */
+
+export const somLigado = () => localStorage.getItem('p27_som') !== 'nao';
+export function mudarSom() {
+  localStorage.setItem('p27_som', somLigado() ? 'nao' : 'sim');
+  if (somLigado()) tocar('missao');
+}
+
+const NOTAS = { ganho: [660, 880], missao: [523, 659, 784], bau: [392, 523, 659, 784, 1047], passou: [587, 784, 988] };
+let audio = null;
+/** tom: semitons acima, para o som ir subindo com o dia. */
+export function tocar(nome, tom = 0) {
+  if (!somLigado() || document.hidden || navigator.userActivation?.hasBeenActive === false) return;
+  try {
+    audio ||= new AudioContext();
+    audio.resume();
+    NOTAS[nome].forEach((hz, i) => {
+      const o = audio.createOscillator(), g = audio.createGain(), t = audio.currentTime + i * 0.085;
+      o.type = 'triangle';
+      o.frequency.value = hz * 2 ** (tom / 12);
+      g.gain.setValueAtTime(0, t);
+      g.gain.linearRampToValueAtTime(0.07, t + 0.012);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + 0.24);
+      o.connect(g).connect(audio.destination);
+      o.start(t);
+      o.stop(t + 0.26);
+    });
+  } catch { /* aparelho sem áudio */ }
+}
+
+/** Os metros ganhos sobem na tela, como quem subiu mais um trecho. */
+export function subir(metros) {
+  const el = document.createElement('div');
+  el.className = 'subiu';
+  el.textContent = `+${metros} m`;
+  (document.querySelector('dialog[open]') || document.body).append(el);
+  setTimeout(() => el.remove(), 1300);
+}
+
+const fila = [];
+/** Cartões de conquista, um por vez. */
+export function conquista(icone, titulo, texto) {
+  fila.push([icone, titulo, texto]);
+  if (fila.length === 1) proxima();
+}
+function proxima() {
+  const [icone, titulo, texto] = fila[0];
+  const el = document.createElement('div');
+  el.className = 'conquista';
+  el.setAttribute('role', 'status');
+  [['span', icone], ['b', titulo], ['p', texto]].forEach(([tag, t]) => { const x = document.createElement(tag); x.textContent = t; el.append(x); });
+  document.body.append(el);
+  setTimeout(() => el.classList.add('sai'), 2600);
+  setTimeout(() => { el.remove(); fila.shift(); if (fila.length) proxima(); }, 2950);
 }
