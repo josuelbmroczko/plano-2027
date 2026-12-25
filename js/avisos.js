@@ -25,7 +25,7 @@ function chave(b64) {
 }
 
 export async function ligar() {
-  if ((await Notification.requestPermission()) !== 'granted') throw new Error('Você não autorizou os avisos. Libere nas configurações do celular.');
+  if ((await Notification.requestPermission()) !== 'granted') throw new Error('Você não autorizou os avisos. Libere nas configurações do celular ou do navegador.');
   const reg = await navigator.serviceWorker.ready;
   await (await reg.pushManager.getSubscription())?.unsubscribe(); // pode ter sido criada com outra chave
   const insc = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: chave(api.sessao.push) });

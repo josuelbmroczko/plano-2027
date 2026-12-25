@@ -32,7 +32,7 @@ test('o que já foi feito não vira aviso, e enviado não repete', () => {
   assert.ok(!ids(avisosDoDia(D, E, D0)).some((x) => ['peso', 'almoco'].includes(x)));
   assert.deepEqual(ids(avisosDevidos(D, E, D0, 455)), ['cafe']);
   assert.deepEqual(avisosDevidos(D, E, D0, 455, ['cafe']), []);
-  assert.deepEqual(avisosDevidos(D, E, D0, 450 + 76), [], 'passou da janela');
+  assert.ok(!ids(avisosDevidos(D, E, D0, 450 + 76)).includes('cafe'), 'passou da janela');
 });
 
 test('dia corrido corta água e lanche; vale só no próprio dia', () => {
@@ -42,6 +42,28 @@ test('dia corrido corta água e lanche; vale só no próprio dia', () => {
   const l = ids(avisosDoDia(D, E, D0));
   assert.ok(!l.includes('agua1') && !l.includes('lanche') && l.includes('almoco'));
   assert.equal(eventos(D, E, D0).find((x) => x.id === 'treino').nome, 'Caminhada');
+});
+
+test('água diz a quantidade e, seguindo os avisos, fecha a meta', () => {
+  const D = dados();
+  for (const intervaloAgua of [60, 90, 120, 180]) for (const metaAgua of [2, 2.5, 3.5]) {
+    D.estado.rotina = { intervaloAgua, metaAgua };
+    const E = estadoDe(D), l = avisosDoDia(D, E, D0, true).filter((a) => a.agua);
+    const total = l.reduce((s, a) => s + a.agua, 0);
+    assert.ok(Math.abs(total - metaAgua) <= 0.35, `${intervaloAgua}/${metaAgua}: ${total}`);
+    l.forEach((a) => { assert.match(a.titulo, /^Beba (250|500|750) ml/); assert.equal(a.acoes[0].title, `Bebi ${a.agua * 1000} ml`); });
+  }
+});
+
+test('água atrasada não acumula e quem já bebeu não é avisado', () => {
+  const D = dados();
+  D.estado.rotina = { intervaloAgua: 60 };
+  const E = estadoDe(D);
+  assert.equal(avisosDevidos(D, E, D0, 665).filter((a) => a.agua).length, 1);
+  const ult = avisosDevidos(D, E, D0, 665).find((a) => a.agua).id;
+  assert.equal(avisosDevidos(D, E, D0, 665, [ult]).filter((a) => a.agua).length, 0);
+  D.diario.find((x) => x.data === D0).agua = 2.5;
+  assert.ok(!avisosDoDia(D, E, D0).some((a) => a.agua));
 });
 
 test('quem sumiu recebe um aviso só', () => {

@@ -371,3 +371,15 @@ input[type=range] { padding: 0; border: 0; background: none; accent-color: var(-
 .montador .medidor small { display: inline; font-family: system-ui, sans-serif; font-weight: 400; font-size: 13px; }
 .legenda-prato { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 13px; color: var(--muted); margin: 0 0 14px; }
 .legenda-prato i { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 5px; }
+.evolucao { list-style: none; margin: 0; padding: 0; display: grid; gap: 16px; }
+.evolucao li { display: grid; grid-template-columns: 92px 1fr; gap: 12px; align-items: start; }
+.evolucao li > button { padding: 0; border: 0; background: none; cursor: pointer; }
+.evolucao img { width: 92px; aspect-ratio: 3 / 4; object-fit: cover; border-radius: 10px; display: block; background: var(--borda); }
+.evolucao p { margin: 2px 0 6px; }
+.analise { white-space: pre-line; }
+.bloco-analise { display: grid; gap: 8px; margin: 12px 0; }
+.bloco-analise p { margin: 0; }
+.bloco-analise textarea { width: 100%; }
+.btn:disabled { opacity: .55; cursor: wait; }
+.modal-box:has(.bloco-analise) > img { max-height: 42vh; object-fit: contain; background: var(--borda); }
+.evolucao .mini-btn { margin-left: 0; }

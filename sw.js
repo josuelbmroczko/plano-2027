@@ -1,10 +1,10 @@
 // Service worker: deixa o app abrir sem internet.
 // Estratégia "rede primeiro": com internet sempre pega a versão nova; sem internet usa a cópia guardada.
-const CACHE = 'plano2027-v4';
+const CACHE = 'plano2027-v5';
 const ARQUIVOS = [
   '/', '/index.html', '/css/app.css', '/manifest.webmanifest',
   '/js/app.js', '/js/api.js', '/js/rules.js', '/js/help.js', '/js/data.js', '/js/util.js',
-  '/js/rotina.js', '/js/taco.js', '/js/alimentos.js', '/js/prato.js', '/js/hoje.js', '/js/avisos.js', '/js/efeitos.js', '/fonts/bricolage.woff2',
+  '/js/rotina.js', '/js/taco.js', '/js/alimentos.js', '/js/prato.js', '/js/hoje.js', '/js/avisos.js', '/js/fisico.js', '/js/efeitos.js', '/fonts/bricolage.woff2',
   '/icons/icon-192.png', '/icons/icon-512.png',
 ];
 
@@ -44,14 +44,16 @@ self.addEventListener('push', (e) => {
   e.waitUntil(self.registration.showNotification(a.titulo || 'Plano 2027', {
     body: a.corpo || '', icon: '/icons/icon-192.png', badge: '/icons/icon-192.png', lang: 'pt-BR',
     tag: a.id && a.id.startsWith('agua') ? 'agua' : a.id || 'plano', // água nova troca a antiga
-    data: { url: a.url || '/#/hoje', dia: a.data }, actions: a.acoes || [],
+    renotify: true, // sem isto, o aviso que troca outro chega mudo
+    requireInteraction: !!a.fixo, // refeição fica na tela do notebook até você ver
+    data: { url: a.url || '/#/hoje', dia: a.data, agua: a.agua }, actions: a.acoes || [],
   }));
 });
 
 self.addEventListener('notificationclick', (e) => {
   e.notification.close();
-  const { url, dia } = e.notification.data || {};
-  e.waitUntil(e.action === 'agua' && dia ? beberAgua(dia) : abrir(url || '/#/hoje'));
+  const { url, dia, agua } = e.notification.data || {};
+  e.waitUntil(e.action === 'agua' && dia ? beberAgua(dia, agua || 0.5) : abrir(url || '/#/hoje'));
 });
 
 async function abrir(url) {
@@ -61,12 +63,12 @@ async function abrir(url) {
   return janela.focus();
 }
 
-// Botão "Bebi 500 ml" do aviso: registra sem abrir o app
-async function beberAgua(data) {
+// Botão "Bebi…" do aviso: registra sem abrir o app
+async function beberAgua(data, litros) {
   try {
     const res = await fetch('/api/planilha', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ action: 'addDay', payload: { data, op: crypto.randomUUID(), somar: { agua: 0.5 } } }),
+      body: JSON.stringify({ action: 'addDay', payload: { data, op: crypto.randomUUID(), somar: { agua: litros } } }),
     });
     if (!(await res.json()).ok) throw new Error();
     (await self.clients.matchAll({ type: 'window' })).forEach((c) => c.postMessage({ atualizar: true }));

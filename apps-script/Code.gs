@@ -93,6 +93,7 @@ const ACTIONS = {
   uploadPhoto: uploadPhoto_,
   getPhoto: getPhoto_,
   deletePhoto: deletePhoto_,
+  salvarAnalise: salvarAnalise_,
 };
 
 function bootstrap_() {
@@ -220,8 +221,8 @@ function readFotos_() {
   const sh = sheet_(ABA.fotos);
   const last = lastRowIn_(sh, 1);
   if (last < 2) return [];
-  return sh.getRange(2, 1, last - 1, 6).getValues()
-    .map((r, i) => ({ row: i + 2, data: ymd_(r[0]), tipo: r[1], peso: num_(r[2]), fileId: r[4], obs: r[5] || '' }))
+  return sh.getRange(2, 1, last - 1, Math.min(7, sh.getMaxColumns())).getValues()
+    .map((r, i) => ({ row: i + 2, data: ymd_(r[0]), tipo: r[1], peso: num_(r[2]), fileId: r[4], obs: r[5] || '', analise: String(r[6] || '') }))
     .filter((f) => f.fileId);
 }
 
@@ -594,6 +595,18 @@ function getPhoto_(p) {
   }
   if (!blob) blob = file.getBlob();
   return { fileId: p.fileId, dataUrl: 'data:' + blob.getContentType() + ';base64,' + Utilities.base64Encode(blob.getBytes()) };
+}
+
+/** Texto da análise do físico, na coluna G (criada no primeiro uso). */
+function salvarAnalise_(p) {
+  const sh = sheet_(ABA.fotos);
+  const row = Number(p.row);
+  if (!(row >= 2) || sh.getRange(row, 5).getValue() !== p.fileId) throw new Error('A planilha mudou. Atualize o app e tente de novo.');
+  if (sh.getMaxColumns() < 7) sh.insertColumnAfter(6);
+  sh.getRange(1, 7).setValue('Análise');
+  const texto = String(p.analise || '').replace(/^[=+\-@\s]+/, '').trim().slice(0, 4000);
+  sh.getRange(row, 7).setValue(texto);
+  return { row: row, analise: texto };
 }
 
 function deletePhoto_(p) {

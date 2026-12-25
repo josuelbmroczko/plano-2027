@@ -6,7 +6,7 @@ import { FIM, dia, registrado, planoDoMes, desafioDaSemana, fimDeSemana } from '
 
 export const ROTINA_PADRAO = {
   acordar: '07:00', cafe: '07:30', almoco: '12:30', lanche: '16:00', treino: '18:30', jantar: '20:00', dormir: '23:00',
-  diasTreino: [1, 3, 5], atrasoFds: 60, metaAgua: 2.5, aprender: true,
+  diasTreino: [1, 3, 5], atrasoFds: 60, metaAgua: 2.5, intervaloAgua: 120, aprender: true,
   avisos: { peso: true, refeicoes: true, agua: true, treino: true, fechar: true, sono: true, fds: true, desafio: true },
   modo: { data: '', id: 'normal' },
 };
@@ -119,6 +119,26 @@ export function aguaEsperada(E, data, min) {
   return E.rotina.metaAgua * Math.max(0, Math.min(1, k));
 }
 
+/** Quanto beber agora (em litros) para seguir no ritmo até o próximo aviso. 0 = em dia. */
+export function doseAgua(E, data, min, bebido) {
+  const falta = aguaEsperada(E, data, min + E.rotina.intervaloAgua / 2) - bebido;
+  return falta < 0.15 ? 0 : Math.max(0.25, Math.min(0.75, Math.round(falta * 4) / 4));
+}
+
+const ml = (l) => `${Math.round(l * 1000)} ml`;
+const copos = (l) => (l === 0.25 ? '1 copo' : `${Math.round(l * 4)} copos`);
+
+/** Horários de água: do começo ao fim do dia, sem cair junto de uma refeição. */
+function horasAgua(E, h) {
+  const passo = Math.max(60, Number(E.rotina.intervaloAgua) || 120);
+  const l = [];
+  for (let m = h.acordar + 60; m <= h.dormir - 90; m += passo) {
+    const perto = Object.keys(REFEICOES).find((id) => Math.abs(h[id] - m) < 20);
+    l.push(perto ? h[perto] + 30 : m);
+  }
+  return l.filter((m) => m <= h.dormir - 90);
+}
+
 /** Opções do cardápio em ordem do que melhor cabe no que resta do dia. */
 export function sugerirRefeicoes(D, E, data, tipo) {
   const d = dia(D, data) || {};
@@ -161,6 +181,7 @@ export function diasSemRegistro(D, hoje) {
   return ult ? diffDays(hoje, ult.data) - 1 : Math.max(0, diffDays(hoje, START));
 }
 
+const litros2 = (n) => String(Math.round(n * 100) / 100).replace('.', ',');
 const litros = (n) => String(Math.round(n * 10) / 10).replace('.', ',');
 
 /** A coisa mais útil a fazer neste momento. */
@@ -183,7 +204,8 @@ export function agora(D, E, data, min) {
 
   const falta = aguaEsperada(E, data, min) - (d.agua || 0);
   if (falta >= 0.5 && min < h.dormir - 60) {
-    return { id: 'agua', titulo: 'Hora de beber água', texto: `Você está ${litros(falta)} L atrás do ritmo de hoje.`, botao: 'Bebi 500 ml' };
+    const dose = doseAgua(E, data, min, d.agua || 0);
+    return { id: 'agua', titulo: `Beba ${ml(dose)} agora`, texto: `São ${copos(dose)}. Você está ${litros(falta)} L atrás do ritmo de hoje.`, botao: `Bebi ${ml(dose)}`, agua: dose };
   }
   const prox = pend.find((x) => x.hora > min);
   if (prox) return { id: prox.id, titulo: `${prox.nome} às ${relogio(prox.hora)}`, texto: 'Até lá, tudo em dia.', botao: null };
@@ -211,7 +233,8 @@ function textoEvento(D, E, data, ev, modo) {
 
 const JANELA = 75; // depois disso o aviso perdeu a hora e não é mais enviado
 
-export function avisosDoDia(D, E, data) {
+/** `previa`: mostra a lista supondo que cada água avisada foi bebida. */
+export function avisosDoDia(D, E, data, previa = false) {
   const L = [];
   const lig = E.rotina.avisos;
   const add = (tipo, id, hora, titulo, corpo, extra = {}) => { if (lig[tipo]) L.push({ id, hora, titulo, corpo, url: '/#/hoje', ...extra }); };
@@ -241,12 +264,16 @@ export function avisosDoDia(D, E, data) {
   for (const id of Object.keys(REFEICOES)) {
     if (ev[id].feito || (id === 'lanche' && !completo)) continue;
     const t = textoEvento(D, E, data, ev[id], modo);
-    add('refeicoes', id, ev[id].hora, t.titulo, t.texto, { url: `/#/hoje/${id}` });
+    add('refeicoes', id, ev[id].hora, t.titulo, t.texto, { url: `/#/hoje/${id}`, fixo: true });
   }
-  if (completo) {
-    [['agua1', h.cafe + 150], ['agua2', h.almoco + 120], ['agua3', h.jantar - 75]].forEach(([id, hora]) => {
-      const falta = aguaEsperada(E, data, hora) - (d.agua || 0);
-      if (falta >= 0.4) add('agua', id, hora, 'Um copo de água agora', `Faltam ${litros(falta)} L para ficar no ritmo.`, { acoes: [{ action: 'agua', title: 'Bebi 500 ml' }] });
+  if (modo !== 'corrido') {
+    let bebido = d.agua || 0;
+    horasAgua(E, h).forEach((hora, i) => {
+      const dose = doseAgua(E, data, hora, bebido);
+      if (!dose) return;
+      add('agua', `agua${i + 1}`, hora, `Beba ${ml(dose)} de água`, `São ${copos(dose)}. Com isso você chega a ${litros2(bebido + dose)} L de ${litros2(E.rotina.metaAgua)} L hoje.`,
+        { agua: dose, acoes: [{ action: 'agua', title: `Bebi ${ml(dose)}` }] });
+      if (previa) bebido += dose;
     });
   }
   if (ev.treino && !ev.treino.feito) {
@@ -269,5 +296,7 @@ export function avisosDoDia(D, E, data) {
 
 /** Avisos que já deram a hora, ainda estão na janela e não foram enviados hoje. */
 export function avisosDevidos(D, E, data, min, enviados = []) {
-  return avisosDoDia(D, E, data).filter((a) => a.hora <= min && min - a.hora <= JANELA && !enviados.includes(a.id));
+  const l = avisosDoDia(D, E, data).filter((a) => a.hora <= min && min - a.hora <= JANELA);
+  const agua = l.filter((a) => a.agua).pop(); // água atrasada não soma: vale só a mais recente
+  return l.filter((a) => (!a.agua || a === agua) && !enviados.includes(a.id));
 }

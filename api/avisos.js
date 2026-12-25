@@ -13,8 +13,8 @@ export async function POST(request) {
   const devidos = avisosDevidos(dados, estadoDe(dados), data, min, enviados.data === data ? enviados.ids : []);
   const mortas = new Set();
   const saiu = [];
-  // Se acumulou, manda só os 2 mais recentes para não virar enxurrada.
-  for (const a of devidos.slice(-2)) {
+  // Se acumulou, manda só os 3 mais recentes para não virar enxurrada.
+  for (const a of devidos.slice(-3)) {
     const r = await Promise.all(inscricoes.filter((i) => inscricaoValida(i) && !mortas.has(i.endpoint)).map(async (i) => {
       const s = await enviarPush(request, i, { ...a, data });
       if (s === 'morta') mortas.add(i.endpoint);
@@ -22,6 +22,6 @@ export async function POST(request) {
     }));
     if (r.includes('ok')) saiu.push(a.id);
   }
-  const antigos = saiu.length ? devidos.slice(0, -2).map((a) => a.id) : [];
+  const antigos = saiu.length ? devidos.slice(0, -3).map((a) => a.id) : [];
   return json({ ok: true, data: { data, enviados: [...antigos, ...saiu], mortas: [...mortas] } });
 }

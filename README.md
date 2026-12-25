@@ -9,6 +9,8 @@ O que o app faz:
 - **Meu dia e avisos:** seus horários e quais avisos quer receber. Depois de 4 registros, os avisos passam a seguir o horário em que você realmente come e se pesa.
 - **Alimentos:** tabela nutricional com 459 alimentos da TACO e alguns itens de rótulo. Busca, porção em gramas ou medida caseira, calorias, proteína, carboidrato, gordura e fibra. Você cadastra os seus pelo rótulo.
 - **Montar prato:** monte até três pratos de teste, veja se cabem na refeição, aceite o ajuste sugerido, compare lado a lado e some no dia.
+- **Evolução do físico:** na aba Fotos, cada foto de corpo pode ser enviada ao Claude com o pedido pronto (primeira, anterior e atual). A resposta fica guardada na coluna Análise da aba Fotos.
+- **Água:** o aviso diz quanto beber, no intervalo que você escolher, e o botão registra a mesma quantidade.
 - **Progresso:** mostra a média de 7 dias, quanto perdeu, o IMC, um gráfico de média contra meta, o resultado mês a mês e as medidas.
 - **Mercado:** registra compras e mostra o preço por kg e o custo por 100 g de proteína. Compara com o menor preço que você já pagou, sugere a troca mais barata, acompanha o orçamento do mês e diz onde economizar.
 - **Fim de semana:** banco de calorias (seg a qui guarda 150 kcal, sáb e dom ganha 300), contador de doses com limite e botões rápidos de cerveja, cachaça e petisco. Os números ficam na aba "Fim de Semana" da planilha.
@@ -104,6 +106,7 @@ js/hoje.js             céu do dia, medidores e folhas de registro
 js/rotina.js           horários, hábitos, próxima ação e avisos (app e servidor)
 js/taco.js             tabela TACO, 4ª edição, NEPA/Unicamp (fonte citada, como ela pede)
 js/alimentos.js        busca, contas do prato e ajuste sugerido
+js/fisico.js           evolução do físico por fotos
 js/prato.js            telas da tabela e do montador
 js/avisos.js           liga e desliga os avisos no aparelho
 js/efeitos.js          animações

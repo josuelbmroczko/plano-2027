@@ -260,6 +260,7 @@ export const AJUDA = {
       'Na Vercel, em Settings > Environment Variables, crie SHEETS_URL, SHEETS_TOKEN, APP_SENHA, VAPID_PUBLIC_KEY e VAPID_PRIVATE_KEY.',
       'Publique de novo na Vercel. Variável nova só vale depois de publicar.',
       'Abra o app, digite a senha e vá em Mais > Meu dia e avisos > Ligar avisos.',
+      'Quer no celular e no notebook? Ligue nos dois: cada aparelho é ligado separadamente. No notebook, o Chrome ou o Edge precisa estar aberto.',
       'No iPhone, os avisos só funcionam com o app instalado na Tela de Início.',
       'Avisos pararam? Veja em Apps Script > Acionadores se "dispararAvisos" existe e se mostra erro.',
     ],

@@ -376,6 +376,12 @@ async function demo(action, p) {
       if (!f) throw new ApiError('Foto não encontrada.');
       return { fileId: f.fileId, dataUrl: f.dataUrl };
     }
+    case 'salvarAnalise': {
+      const f = s.fotos.find((x) => x.fileId === p.fileId);
+      if (!f) throw new ApiError('Foto não encontrada.');
+      f.analise = p.analise;
+      return pronto({});
+    }
     case 'deletePhoto': s.fotos = s.fotos.filter((x) => x.fileId !== p.fileId); return pronto({});
     default: throw new ApiError('Ação desconhecida: ' + action);
   }

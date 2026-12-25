@@ -5,17 +5,18 @@ import {
   precoStats, analisarCompra, rankingProteina, orcamentoMes, sugestoesEconomia, itemInfo, fimDeSemana,
 } from './rules.js';
 import {
-  estadoDe, habito, relogio, minutos, MODOS, REFEICOES, avisosDoDia, diaDificil, eventos,
+  agora, estadoDe, habito, relogio, minutos, MODOS, REFEICOES, avisosDoDia, diaDificil, eventos,
 } from './rotina.js';
 import * as H from './hoje.js';
 import * as P from './prato.js';
 import { acharAlimento, totalPrato, porCem } from './alimentos.js';
 import * as avisos from './avisos.js';
+import { ehCorpo, viewEvolucao, blocoAnalise, paraComparar, pedido, enviar as enviarAnalise } from './fisico.js';
 import { animarMedidores, trocarTela, festejar, vibrar } from './efeitos.js';
 import { AJUDA, GRUPOS, REGRAS } from './help.js';
 import { ymd, parse, addDays, diffDays, br, brCurto, diaSemana, num, int, brl, esc, toNum } from './util.js';
 
-const VERSAO = '2.0.0';
+const VERSAO = '2.1.0';
 const $ = (s, el = document) => el.querySelector(s);
 const app = $('#app');
 
@@ -289,7 +290,10 @@ function refeicaoDaVez() {
 
 function fazer(id) {
   if (diaSel !== hojeApp()) return;
-  if (id === 'agua') registrar({ somar: { agua: 0.5 } }, '500 ml de água.');
+  if (id === 'agua') {
+    const n = agora(D, estadoDe(D), diaSel, agoraMin())?.agua || 0.5;
+    registrar({ somar: { agua: n } }, `${Math.round(n * 1000)} ml de água.`);
+  }
   else if (id === 'peso') folha(H.folhaPeso(D, diaSel));
   else if (id === 'passos') folha(H.folhaPassos(D, diaSel));
   else if (id === 'treino') folha(H.folhaTreino(D, estadoDe(D), diaSel));
@@ -649,6 +653,7 @@ function viewFotos() {
     <figure><img data-foto="${antes.fileId}" alt="Foto de ${br(antes.data)}"><figcaption>${br(antes.data)}${antes.peso ? ' · ' + num(antes.peso) + ' kg' : ''}</figcaption></figure>
     <figure><img data-foto="${depois.fileId}" alt="Foto de ${br(depois.data)}"><figcaption>${br(depois.data)}${depois.peso ? ' · ' + num(depois.peso) + ' kg' : ''}</figcaption></figure>
   </div></section>` : ''}
+  ${viewEvolucao(D)}
   <section class="card"><h3>Galeria</h3>
     ${fotos.length ? `<div class="galeria">${fotos.map((f) => `<button data-act="ver-foto" data-id="${f.fileId}" data-row="${f.row}">
       <img data-foto="${f.fileId}" data-thumb="1" alt="${esc(f.tipo)} ${br(f.data)}"><span>${brCurto(f.data)} · ${esc(f.tipo)}</span></button>`).join('')}</div>`
@@ -693,7 +698,9 @@ async function verFoto(id, row) {
     const f = D.fotos.find((x) => x.fileId === id);
     m.querySelector('.modal-box').innerHTML = `<img src="${fotoCache.get(chave)}" alt="">
       <p>${br(f.data)} · ${esc(f.tipo)}${f.peso ? ' · ' + num(f.peso) + ' kg' : ''}</p>${f.obs ? `<p class="muted">${esc(f.obs)}</p>` : ''}
+      ${ehCorpo(f) ? blocoAnalise(f) : ''}
       <div class="acoes"><button class="btn sec" data-fechar="1">Fechar</button><button class="btn perigo" data-apagar="1">Apagar foto</button></div>`;
+    if (ehCorpo(f)) ligarAnalise(m, f);
     m.querySelector('[data-apagar]').onclick = async () => {
       if (!confirm('Apagar esta foto? Ela vai para a lixeira do seu Google Drive.')) return;
       try {
@@ -707,6 +714,31 @@ async function verFoto(id, row) {
     m.remove();
     mostrarErro(e);
   }
+}
+
+async function ligarAnalise(m, f) {
+  const bt = m.querySelector('[data-enviar]'), dica = m.querySelector('[data-dica]');
+  m.querySelector('[data-guardar]').onclick = async () => {
+    const analise = m.querySelector('textarea').value.trim();
+    try {
+      await api.call('salvarAnalise', { fileId: f.fileId, row: f.row, analise });
+      m.remove();
+      toast(analise ? 'Análise guardada.' : 'Análise apagada.');
+      atualizar(true);
+    } catch (e) { mostrarErro(e); }
+  };
+  // As fotos precisam estar prontas antes do toque: o celular só abre o menu de compartilhar na hora do clique
+  bt.disabled = true;
+  try {
+    const fotos = [];
+    for (const x of paraComparar(D, f)) {
+      const k = x.fileId + ':f';
+      if (!fotoCache.has(k)) fotoCache.set(k, (await api.call('getPhoto', { fileId: x.fileId })).dataUrl);
+      fotos.push({ ...x, dataUrl: fotoCache.get(k) });
+    }
+    bt.disabled = false;
+    bt.onclick = async () => { dica.textContent = await enviarAnalise(pedido(D, f), fotos); };
+  } catch { dica.textContent = 'Não deu para carregar as fotos. Feche e tente de novo.'; }
 }
 
 /* ---------- Mais ---------- */
@@ -845,7 +877,7 @@ const AVISOS = {
 function viewRotina() {
   const E = estadoDe(D), r = E.rotina, h = diaPadrao();
   const aprendidos = ['peso', ...Object.keys(REFEICOES)].map((id) => [id, habito(E, id, h)]).filter(([, m]) => m !== null);
-  const lista = avisosDoDia(D, E, h);
+  const lista = avisosDoDia(D, E, h, true);
   const hora = (id, nome) => `<label>${nome}<input type="time" name="${id}" value="${r[id]}" required></label>`;
   return `<section class="card"><a href="#/mais">← Mais</a><h2>Avisos</h2><div id="avisos-estado"><p class="muted">Verificando este aparelho…</p></div></section>
   <section class="card"><h2>Meu dia</h2>
@@ -854,6 +886,8 @@ function viewRotina() {
       <fieldset class="largo"><legend>Dias de treino ou caminhada</legend><div class="chips dias">${['D', 'S', 'T', 'Q', 'Q', 'S', 'S'].map((x, i) => `<label><input type="checkbox" name="diasTreino" value="${i}" ${r.diasTreino.includes(i) ? 'checked' : ''} aria-label="${['domingo', 'segunda', 'terça', 'quarta', 'quinta', 'sexta', 'sábado'][i]}"><span>${x}</span></label>`).join('')}</div></fieldset>
       ${hora('treino', 'Horário do treino')}
       <label>Água por dia (litros)<input name="metaAgua" inputmode="decimal" value="${val(r.metaAgua)}"></label>
+      <label>Lembrar de beber<select name="intervaloAgua">${[60, 90, 120, 180].map((m) => `<option value="${m}" ${Number(r.intervaloAgua) === m ? 'selected' : ''}>a cada ${num(m / 60, m % 60 ? 1 : 0)} h</option>`).join('')}</select></label>
+      <p class="muted largo">O aviso diz quanto beber para fechar a meta. Se o seu médico limita líquidos, use o valor que ele passou.</p>
       <label class="largo">No fim de semana, acordo mais tarde<select name="atrasoFds">${[0, 30, 60, 90, 120, 180].map((m) => `<option value="${m}" ${Number(r.atrasoFds) === m ? 'selected' : ''}>${m ? `${num(m / 60, m % 60 ? 1 : 0)} h` : 'Não, mesmo horário'}</option>`).join('')}</select></label>
       <label class="check largo"><input type="checkbox" name="aprender" ${r.aprender ? 'checked' : ''}> Ajustar os horários pelo que eu costumo fazer</label>
       ${aprendidos.length ? `<p class="muted largo">Já aprendi: ${aprendidos.map(([id, m]) => `${id === 'peso' ? 'pesagem' : REFEICOES[id].toLowerCase()} às ${relogio(m)}`).join(', ')}.</p>` : '<p class="muted largo">Depois de 4 registros de cada refeição, os avisos passam a seguir o seu horário real.</p>'}
@@ -870,14 +904,14 @@ async function verAvisos() {
   const el = $('#avisos-estado');
   if (!el) return;
   el.innerHTML = {
-    ligado: '<p>Os avisos estão ligados neste aparelho.</p><div class="acoes"><button class="btn sec" data-act="testar-avisos">Mandar um aviso de teste</button><button class="btn sec" data-act="desligar-avisos">Desligar</button></div>',
+    ligado: '<p>Os avisos estão ligados neste aparelho. Para receber também no notebook ou no celular, entre no app por lá e ligue.</p><div class="acoes"><button class="btn sec" data-act="testar-avisos">Mandar um aviso de teste</button><button class="btn sec" data-act="desligar-avisos">Desligar</button></div>',
     desligado: '<p>O app te chama na hora de pesar, comer, beber água, treinar e fechar o dia.</p><button class="btn" data-act="ligar-avisos">Ligar avisos</button>',
     servidor: '<p>Os avisos funcionam depois que a planilha estiver conectada pela Vercel.</p><a href="#/ajuda/avisos">Como conectar</a>',
     instalar: '<p>No iPhone, instale o app primeiro: no Safari, toque em Compartilhar e em Adicionar à Tela de Início. Depois abra por lá.</p>',
-    navegador: '<p>Este navegador não recebe avisos. Use o Chrome no Android ou instale o app.</p>',
+    navegador: '<p>Este navegador não recebe avisos. Use o Chrome ou o Edge.</p>',
     vapid: '<p>Faltam as chaves VAPID_PUBLIC_KEY e VAPID_PRIVATE_KEY na Vercel.</p><a href="#/ajuda/avisos">Como criar</a>',
     internet: '<p>Conecte à internet para ligar ou desligar os avisos.</p>',
-    bloqueado: '<p>Os avisos estão bloqueados. Libere nas configurações do celular, em Notificações, e volte aqui.</p>',
+    bloqueado: '<p>Os avisos estão bloqueados. No celular, libere em Configurações > Notificações. No notebook, clique no ícone ao lado do endereço do site. Depois volte aqui.</p>',
   }[situacaoAvisos];
 }
 
@@ -1229,6 +1263,7 @@ async function salvarRotina(f) {
     ['acordar', 'cafe', 'almoco', 'lanche', 'treino', 'jantar', 'dormir'].forEach((c) => { if (minutos(f[c].value) !== null) r[c] = f[c].value; });
     r.diasTreino = [...f.querySelectorAll('[name=diasTreino]:checked')].map((x) => Number(x.value));
     r.metaAgua = Math.max(1, Math.min(5, toNum(f.metaAgua.value) || 2.5));
+    r.intervaloAgua = Number(f.intervaloAgua.value);
     r.atrasoFds = Number(f.atrasoFds.value);
     r.aprender = f.aprender.checked;
     Object.keys(AVISOS).forEach((id) => { r.avisos[id] = f[`av-${id}`].checked; });
